@@ -30,11 +30,12 @@ const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "covera
 const exclude = (model.exclude || []).map(globRe);
 
 // 1. Files
-const files = [];
+const files = [], packageJsons = [];
 (function walk(dir) {
   for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name === "package.json") packageJsons.push(rel);
     if (e.isDirectory()) walk(rel);
     else if (exts.includes(path.extname(e.name)) && !e.name.endsWith(".d.ts") && (!APEX_DIR[path.extname(e.name)] || isApex(rel))) files.push(rel);
   }
@@ -62,19 +63,42 @@ for (const f of files) {
 }
 
 // 3. Imports, per language. Each returns { local: [file], external: [package-ish name] }.
-// JS/TS: relative paths and tsconfig "paths" aliases (default "@/" -> repo root).
+// JS/TS: relative paths, then the "paths" aliases and "baseUrl" of the file's nearest tsconfig.json and the configs
+// it extends, so each app in a monorepo resolves through its own (default "@/" -> repo root), then workspace packages.
 // An alias key ending in "*" matches a prefix, any other key only itself; the longest key wins.
-const aliases = [{ key: "@/", wild: true, pre: "", post: "" }];
-try {
-  // Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
-  const ts = JSON.parse(fs.readFileSync(path.join(repo, "tsconfig.json"), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
-  const base = ts.compilerOptions?.baseUrl || ".";
-  for (const [k, v] of Object.entries(ts.compilerOptions?.paths || {})) {
-    const target = path.posix.join(base, String(v[0])).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
-    aliases.push({ key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) });
+// Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
+const readJsonc = (rel) => JSON.parse(fs.readFileSync(path.join(repo, rel), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
+// As tsc reads them: baseUrl is relative to the config that sets it, paths to baseUrl or else to the config that sets them.
+function tsOptions(rel, seen = new Set()) {
+  if (seen.has(rel)) return null;
+  seen.add(rel);
+  let ts;
+  try { ts = readJsonc(rel); } catch { return null; }
+  const dir = path.posix.dirname(rel), o = {}, c = ts.compilerOptions || {};
+  for (const e of [].concat(ts.extends || [])) if (String(e).startsWith(".")) Object.assign(o, tsOptions(path.posix.join(dir, /\.json$/.test(e) ? e : e + ".json"), seen));
+  if (c.baseUrl !== undefined) o.baseUrl = path.posix.join(dir, c.baseUrl);
+  if (c.paths) Object.assign(o, { paths: c.paths, pathsDir: dir });
+  return o;
+}
+const DEFAULT_ALIAS = { key: "@/", wild: true, pre: "", post: "" };
+const tsconfigs = new Map(); // folder -> { aliases, baseUrl } of its nearest tsconfig.json
+function tsconfigFor(dir) {
+  if (tsconfigs.has(dir)) return tsconfigs.get(dir);
+  const o = tsOptions(path.posix.join(dir, "tsconfig.json"));
+  let cfg;
+  if (!o) cfg = dir === "." ? { aliases: [DEFAULT_ALIAS], baseUrl: null } : tsconfigFor(path.posix.dirname(dir));
+  else {
+    const aliases = Object.entries(o.paths || {}).flatMap(([k, v]) => [].concat(v).map((t) => {
+      const target = path.posix.join(o.baseUrl ?? o.pathsDir, String(t)).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
+      return { key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) };
+    }));
+    aliases.sort((a, b) => b.key.length - a.key.length);
+    // The default goes last: ahead of the tsconfig's own "@/*" it sent every "@/x" to the repo root.
+    cfg = { aliases: [...aliases, DEFAULT_ALIAS], baseUrl: o.baseUrl ?? null };
   }
-  aliases.sort((a, b) => b.key.length - a.key.length);
-} catch {}
+  tsconfigs.set(dir, cfg);
+  return cfg;
+}
 // Salesforce DX: each package directory in sfdx-project.json is one Apex namespace (force-app, 2gp-packages/<name>, …).
 let sfdxDirs = [];
 try {
@@ -102,14 +126,53 @@ function jsImports(f, text) {
   for (const s of specs) {
     const sf = lwcImport(f, s);
     if (sf) { local.push(sf); continue; }
-    let base = null;
-    if (s.startsWith(".")) base = path.posix.normalize(path.posix.join(path.posix.dirname(f), s));
-    else for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) { base = path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre); break; }
-    if (base === null) { external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]); continue; }
-    const hit = ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x));
-    if (hit) local.push(hit);
+    const hit = jsTarget(f, s);
+    if (hit === null) external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
+    else if (hit) local.push(hit);
   }
   return { local, external };
+}
+// TypeScript ESM imports name the compiled file: "./util.js" for util.ts.
+const TS_OF = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+const fileAt = (base) => ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x))
+  ?? (TS_OF[path.posix.extname(base)] || []).map((x) => base.replace(/\.\w+$/, x)).find((x) => fileSet.has(x));
+// The file an import names; "" when it is the repo's own but names no scanned file (a stylesheet, say); null for a package.
+function jsTarget(f, s) {
+  const dir = path.posix.dirname(f);
+  if (s.startsWith(".")) return fileAt(path.posix.normalize(path.posix.join(dir, s))) ?? "";
+  const { aliases, baseUrl } = tsconfigFor(dir);
+  let ours = false;
+  for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) {
+    const hit = fileAt(path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre));
+    if (hit) return hit;
+    ours = true;
+  }
+  if (baseUrl !== null) { const hit = fileAt(path.posix.normalize(path.posix.join(baseUrl, s))); if (hit) return hit; }
+  return packageTarget(s) ?? (ours ? "" : null);
+}
+// Workspace packages: an import by the name in one of the repo's package.json files goes to that package's source.
+const workspace = new Map();
+for (const rel of packageJsons) try { const p = readJsonc(rel); if (typeof p.name === "string" && !workspace.has(p.name)) workspace.set(p.name, { dir: path.posix.dirname(rel), p }); } catch {}
+const pickExport = (t) => (typeof t === "string" ? t : Array.isArray(t) ? t.map(pickExport).find(Boolean) : t && typeof t === "object" ? pickExport(t.source ?? t.types ?? t.import ?? t.default ?? t.require) : undefined);
+function exportOf(exp, key) { // through conditions ("types", "import", …) and "./*" patterns
+  if (!exp || typeof exp !== "object" || Array.isArray(exp) || !Object.keys(exp).some((k) => k.startsWith("."))) return key === "." ? pickExport(exp) : undefined;
+  if (key in exp) return pickExport(exp[key]);
+  for (const [k, v] of Object.entries(exp)) {
+    const [pre, post] = k.split("*");
+    if (post !== undefined && key.startsWith(pre) && key.endsWith(post) && key.length >= pre.length + post.length) return pickExport(v)?.replace("*", key.slice(pre.length, key.length - post.length));
+  }
+}
+function packageTarget(s) {
+  const name = s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0], pkg = workspace.get(name);
+  if (!pkg) return null;
+  const sub = s.slice(name.length + 1), { p, dir } = pkg;
+  // Entries usually name build output (dist/x.js, dist/x.d.ts), which isn't scanned: look under src/ too.
+  for (const e of [exportOf(p.exports, sub ? "./" + sub : "."), ...(sub ? [] : [p.source, p.types, p.typings, p.module, p.main])]) if (typeof e === "string") {
+    const t = e.replace(/^\.\//, "").replace(/\.d\.[mc]?ts$/, "");
+    const hit = fileAt(path.posix.join(dir, t)) ?? fileAt(path.posix.join(dir, t.replace(/^(dist|build|lib|out)\//, "src/")));
+    if (hit) return hit;
+  }
+  return fileAt(path.posix.join(dir, "src", sub || "index")) ?? fileAt(path.posix.join(dir, sub || "index")) ?? "";
 }
 // Java/Kotlin: package + class name index; explicit imports, wildcard imports, and same-package references.
 // Apex has no package or import lines: its package is the SFDX root, names are case-insensitive, and triggers
