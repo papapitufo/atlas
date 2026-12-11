@@ -21,7 +21,7 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".rs": "rs" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
@@ -163,7 +163,98 @@ function pyImports(f, text) {
   }
   return { local: [...local].filter((x) => x !== f), external };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports };
+// Rust: one module index per Cargo package (src/a/b.rs and src/a/b/mod.rs are <crate>::a::b). `use` trees and inline
+// crate:: / super:: / self:: / <workspace crate>:: paths resolve to the deepest module file on the path, and
+// `pub use x::*` is followed two levels. `mod` lines make no arrow: they say "contains", not "uses". Not read:
+// #[path], modules made by macros, and a [lib] or [[bin]] with its own name or path.
+const rsCrates = [];
+if (files.some((f) => langOf(f) === "rs")) (function find(dir) {
+  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.isDirectory()) find(rel);
+    else if (e.name === "Cargo.toml") {
+      const m = fs.readFileSync(path.join(repo, rel), "utf8").match(/^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m);
+      if (m) rsCrates.push({ dir, name: m[1].replace(/-/g, "_") });
+    }
+  }
+})("");
+rsCrates.sort((a, b) => b.dir.length - a.dir.length);
+const rsCrateOf = (f) => rsCrates.find((c) => !c.dir || f.startsWith(c.dir + "/"));
+const rsNames = new Set(rsCrates.map((c) => c.name));
+const rsMods = new Map(), rsSelf = new Map(), rsGlobs = new Map(); // module path -> file, file -> module path, module path -> [glob re-export]
+for (const f of files) if (langOf(f) === "rs") {
+  const c = rsCrateOf(f); if (!c) continue;
+  const rel = f.slice(c.dir ? c.dir.length + 1 : 0);
+  if (!rel.startsWith("src/") || rel.startsWith("src/bin/")) continue; // tests, benches, examples and extra binaries are crates of their own
+  const parts = rel.slice(4).replace(/\.rs$/, "").split("/");
+  if (parts[parts.length - 1] === "mod") parts.pop();
+  const root = parts.length === 1 && (parts[0] === "lib" || parts[0] === "main");
+  if (root) parts.pop();
+  const key = [c.name, ...parts].join("::");
+  rsSelf.set(f, key);
+  // with both lib.rs and main.rs, the library owns the crate name; main.rs still sees its own child modules
+  if (!(root && rel === "src/main.rs" && fileSet.has((c.dir ? c.dir + "/" : "") + "src/lib.rs"))) rsMods.set(key, f);
+}
+const rsStrip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
+function rsUseTree(s, pre, out) { // "a::b::{c, d::{e, f}, self}" -> [a,b,c] [a,b,d,e] [a,b,d,f] [a,b]
+  s = s.trim();
+  const br = s.indexOf("{");
+  if (br < 0) {
+    const p = s.replace(/\s+as\s+\w+$/, "").split("::").map((x) => x.trim()).filter((x) => x && x !== "*");
+    if (p[p.length - 1] === "self" && pre.length) p.pop();
+    out.push([...pre, ...p]); return;
+  }
+  const head = [...pre, ...s.slice(0, br).split("::").map((x) => x.trim()).filter(Boolean)];
+  let d = 0, cur = "";
+  for (const ch of s.slice(br + 1, s.lastIndexOf("}")) + ",") {
+    if (ch === "{") d++; if (ch === "}") d--;
+    if (ch === "," && d === 0) { if (cur.trim()) rsUseTree(cur, head, out); cur = ""; } else cur += ch;
+  }
+}
+for (const [f, key] of rsSelf) {
+  const g = [...rsStrip(src.get(f)).matchAll(/\bpub\s+use\s+([\w:]+)::\*\s*;/g)].map((m) => m[1].split("::"));
+  if (g.length && rsMods.get(key) === f) rsGlobs.set(key, g);
+}
+const RS_ROOTS = new Set(["crate", "self", "super"]);
+function rsResolve(segs, f, depth = 0) { // -> { file } | { ext: crate name } | {}
+  const c = rsCrateOf(f), self = rsSelf.get(f), rest = segs.slice(), first = rest[0];
+  let base, byName = false;
+  if (first === "crate") { base = self && [c.name]; rest.shift(); }
+  else if (first === "self") { base = self && self.split("::"); rest.shift(); }
+  else if (first === "super") { base = self && self.split("::"); while (rest[0] === "super") { rest.shift(); if (base) base.pop(); } }
+  else if (self && rsMods.has(`${self}::${first}`)) base = self.split("::"); // a child module, named without self::
+  else if (rsNames.has(first)) { base = [first]; byName = true; rest.shift(); }
+  else return { ext: first };
+  if (!base || !base.length || !rsMods.has(base.join("::"))) return {};
+  let key = base.join("::");
+  for (let i = 0; i < rest.length; i++) {
+    if (rsMods.has(`${key}::${rest[i]}`)) { key += "::" + rest[i]; continue; }
+    const from = rsMods.get(key);
+    if (depth < 2) for (const g of rsGlobs.get(key) || []) {
+      const r = rsResolve([...(RS_ROOTS.has(g[0]) || rsNames.has(g[0]) ? g : ["self", ...g]), ...rest.slice(i)], from, depth + 1);
+      if (r.file && r.file !== from) return r;
+    }
+    break;
+  }
+  const hit = rsMods.get(key);
+  if (!hit || hit === f) return {};
+  if (!byName && !key.includes("::")) return {}; // crate::Thing: an item of the crate root, not a module
+  return { file: hit };
+}
+function rsImports(f, text) {
+  const local = new Set(), external = new Set(), code = rsStrip(text), paths = [], self = rsSelf.get(f);
+  for (const m of code.matchAll(/\buse\s+([^;]+);/g)) rsUseTree(m[1], [], paths);
+  for (const m of code.matchAll(/\bextern\s+crate\s+(\w+)/g)) paths.push([m[1]]);
+  for (const m of code.matchAll(/(?<![\w:])([a-z_][a-z0-9_]*)((?:::[A-Za-z_]\w*)+)/g)) if (RS_ROOTS.has(m[1]) || rsNames.has(m[1]) || (self && rsMods.has(`${self}::${m[1]}`))) paths.push([m[1], ...m[2].split("::").filter(Boolean)]);
+  for (const p of paths) {
+    if (!p.length) continue;
+    const r = rsResolve(p, f);
+    if (r.file) local.add(r.file); else if (r.ext && !/^(std|core|alloc)$/.test(r.ext) && /^[a-z_]/.test(r.ext)) external.add(r.ext);
+  }
+  return { local: [...local], external: [...external] };
+}
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, rs: rsImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -267,11 +358,12 @@ for (const t of tables.values()) t.refs = [...new Set(t.refs.map((r) => (tables.
 function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
+  else if (langOf(f) === "rs") body = body.replace(/^\s*#!?\[[^\n]*\]\s*$/gm, "").replace(/^\s*(pub\s+)?(use|mod|extern\s+crate)\s[^;{]*;\s*$/gm, "");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
   body = body.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
   let s = "";
   const m = body.match(/^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/);
-  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+|\*|#+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
+  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+!?|\*|#+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
   if (/^(copyright|license|spdx)/i.test(s)) s = "";
   const dot = s.search(/[.!?](\s|$)/);
   if (dot > 15) s = s.slice(0, dot + 1);
@@ -325,6 +417,10 @@ for (const f of files) {
       for (const nm of m[1].split(",").map((x) => x.trim().split(/\s+as\s+/)[0].replace(/^type\s+/, ""))) if (bySym.has(nm) && tables.get(bySym.get(nm)).file === hit) addEdge(fid(f), tid(bySym.get(nm)), "SQL");
     }
     for (const m of text.matchAll(/\.from\(\s*["'](\w+)["']\s*\)/g)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "SQL");
+  }
+  if (langOf(f) === "rs") { // SeaORM entities, and table names after a SQL keyword inside string literals (sqlx and friends)
+    for (const m of text.matchAll(/\btable_name\s*=\s*"(\w+)"/g)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "maps");
+    for (const s of rsStrip(text).matchAll(/"(?:\\.|[^"\\])*"/g)) for (const m of s[0].matchAll(/\b(?:from|join|into|update)\s+(?:\w+\.)?(\w+)/gi)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "SQL");
   }
   if (langOf(f) === "jvm") {
     for (const t of tables.values()) if (t.entity && t.file === f) addEdge(fid(f), tid(t.name), "maps");
@@ -558,6 +654,7 @@ const DECL = {
   js: /^\s*(export\s+(default\s+)?)?(async\s+)?(function\*?|class|interface|type|enum|const|let)\s+[\w$]+|^\s*export\s+\{|^\s*(public|private|protected|static|async|get|set)?\s*[\w$]+\s*\([^)]*\)\s*[:{]/,
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
   py: /^\s*(async\s+)?(def|class)\s+\w+|^[A-Z_][A-Z0-9_]*\s*=/,
+  rs: /^\s*(pub(\([\w:\s]+\))?\s+)?((async|const|unsafe)\s+)*(fn|struct|enum|trait|impl|mod|type|static|const|macro_rules!)\b/,
 };
 function outline(f, text) {
   const re = DECL[langOf(f)] || DECL.js;

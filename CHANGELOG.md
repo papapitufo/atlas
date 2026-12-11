@@ -3,6 +3,13 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
+## Unreleased
+
+- **Rust.** `.rs` files get arrows from real `use` trees and `crate::` / `super::` / `self::` paths, with one module
+  index per Cargo package, across workspace crates and through `pub use x::*`. Outside crates match `detect.packages`
+  by the name the code uses (`aws_sdk_s3`). SeaORM entities and SQL in strings link Rust code to tables. Opening
+  `//!` comments become file summaries.
+
 ## 0.3.1 (2026-12-10)
 
 - **Short file names for long paths** (#8, by moshethebeadle). File boxes keep their path inside the group, as

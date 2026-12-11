@@ -11,7 +11,7 @@ box in place, arrows attach to the deepest open box, and arrows leaving an open 
 its border. Hovering shows one line. Your job is the **meaning**. The builder works out the **facts**.
 
 Files in this skill's folder (the base directory shown when this skill loads):
-- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, and Apex classes/triggers and Lightning Web
+- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, Rust, and Apex classes/triggers and Lightning Web
   Components for Salesforce DX), places every file in your groups, derives arrows
   from real imports, detects outside services, and writes `atlas.html` + `index.json` beside the model.
 - `viewer.html`: the page. **Don't restyle or edit it** for a single repo.
@@ -119,6 +119,13 @@ Kinds: `world` (the canvas), `actor`, `system`, `container`, `group` (default be
 `outside`, `external`. Files are added automatically. Java/Kotlin package globs use dots:
 `"packages": ["software.amazon.awssdk.*"]`. A datastore with no files of its own can use `detect` (for example
 `"text": "JpaRepository<"`).
+
+**Rust:** each `Cargo.toml` with a `[package]` is one crate, and `src/a/b.rs` or `src/a/b/mod.rs` is the module
+`a::b`. `use` trees and `crate::` / `super::` / `self::` paths become arrows to the deepest module file on the path,
+across workspace crates too (`pub use x::*` is followed). `mod` lines make no arrow. Outside crates are named as the
+code writes them, with underscores: `"packages": ["aws_sdk_*", "reqwest"]`. With `"tables": true`, a SeaORM entity
+links to its `table_name`, and SQL in a string (`FROM orders`) links to that table. Not read: `#[path]`, modules made
+by macros, and a `[lib]` or `[[bin]]` with its own name or path. Good `exclude` entries: `"**/benches/**"`.
 
 **Salesforce DX:** each package directory in `sfdx-project.json` (`force-app`, `2gp-packages/<name>`, …) is one
 Apex namespace. A class links to the classes in its own namespace whose names it uses. LWC `c/…` and
