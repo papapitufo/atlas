@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "See any codebase as nested boxes you open in place: app, then containers, then groups, then files, with arrows and gateways between them.",
   "type": "module",
   "private": true,
@@ -9,12 +9,11 @@
   "keywords": ["pi-package"],
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test test/ && bash test/smoke.sh"
+    "test": "node --test test/*.test.mjs && bash test/smoke.sh"
   },
   "pi": {
     "extensions": ["./extensions/atlas.ts"],
-    "skills": ["./skills"],
-    "changelogPath": ""
+    "skills": ["./skills"]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
