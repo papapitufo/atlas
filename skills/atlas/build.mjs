@@ -140,22 +140,24 @@ function jvmImports(f, text) {
   for (const p of scan) for (const { f: g, cls } of byPkg.get(p) || []) if (g !== f && words.has(cls)) local.add(g);
   return { local: [...local], external };
 }
-// Python: module index from file paths (with or without a leading src/), absolute and relative imports.
+// Python: module index from file paths (with or without the src/ folder above a package), absolute and relative imports.
 const pyMods = new Map();
 for (const f of files) if (langOf(f) === "py") {
   const mod = f.replace(/\.py$/, "").replace(/\/__init__$/, "").split("/").join(".");
   pyMods.set(mod, f);
-  const m = mod.match(/^(?:src|lib|app)\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
+  // A project in a subfolder (services/api/src/api/...) imports its package from below src/ too.
+  const m = mod.match(/^(?:src|lib|app)\.(.+)$/) || mod.match(/\.src\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
 }
 function pyImports(f, text) {
   const local = new Set(), external = [];
   const here_ = f.replace(/\.py$/, "").split("/").slice(0, -1);
   const find = (mod) => { let parts = mod.split("."); while (parts.length) { const hit = pyMods.get(parts.join(".")); if (hit) return hit; parts = parts.slice(0, -1); } return null; };
   const abs = (dots, mod) => (dots ? [...here_.slice(0, here_.length - (dots - 1)), ...(mod ? mod.split(".") : [])].join(".") : mod);
-  for (const m of text.matchAll(/^\s*from\s+(\.*)([\w.]*)\s+import\s+\(?([\w\s,*]+)\)?/gm)) {
+  // Names end at the line end unless parenthesized: letting them cross lines swallowed the next import line.
+  for (const m of text.matchAll(/^\s*from\s+(\.*)([\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w \t,*]+))/gm)) {
     const base = abs(m[1].length, m[2]);
     let any = false;
-    for (const name of m[3].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => x && x !== "*")) { const hit = pyMods.get(base ? `${base}.${name}` : name); if (hit) { local.add(hit); any = true; } }
+    for (const name of (m[3] ?? m[4]).replace(/#.*/g, "").split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => x && x !== "*")) { const hit = pyMods.get(base ? `${base}.${name}` : name); if (hit) { local.add(hit); any = true; } }
     if (!any) { const hit = find(base); if (hit) local.add(hit); else if (!m[1]) external.push(m[2].split(".")[0]); }
   }
   for (const m of text.matchAll(/^\s*import\s+([\w., ]+)$/gm)) for (const mod of m[1].split(",").map((x) => x.trim().split(/\s+/)[0])) {
