@@ -36,10 +36,13 @@ permissions:
 
 jobs:
   foreman:
-    uses: papapitufo/foreman/.github/workflows/pipeline.yml@main
+    # Pinned to one commit (foreman v1.1.0): a change to foreman's main can't run here with this repo's token.
+    uses: papapitufo/foreman/.github/workflows/pipeline.yml@281b3778f9c1a7cca8831d3b653c0a8504e7581d # v1.1.0
     with:
       stage: ${{ inputs.stage || '' }}
       number: ${{ inputs.number || '' }}
       round: ${{ inputs.round || '0' }}
       note: ${{ inputs.note || '' }}
-    secrets: inherit
+    # Only the Claude token, not every secret in the repo.
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
