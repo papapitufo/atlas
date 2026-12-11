@@ -3,6 +3,11 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
+## Unreleased
+
+- **Editor link** (#16). The diff card's "Open in editor" button follows `"editorUrl"` in the model (default
+  `vscode://file/{path}:{line}`). `""` hides the button and leaves the repo's absolute local path out of the page.
+
 ## 0.4.0 - 2026-12-11
 
 - **Go** (#13, by icholy). Imports resolve through `go.mod` (one or several), and a file links to the files that

@@ -667,7 +667,10 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
     }
     diffs[c.h] = per;
   }
-  history = { repoPath: repo, diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
+  // The diff card's editor link: "editorUrl" in the model, {path} = absolute file path, {line} = first changed line.
+  // "" (or false) hides the button. The absolute repo path goes in the page only when the template uses it.
+  const editorUrl = model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
+  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
 }
 
 // 6c. Source for "Ask Claude": a side file the page loads on the first question, then sends only the code under the

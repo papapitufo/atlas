@@ -34,7 +34,8 @@ Claude touched, including work that isn't committed yet, edits made from the she
 rebuilds itself after each turn. Your prompts stay inside `.git/atlas/`, so they're never committed or pushed.
 
 **Read the diff when you want it.** Diffs stay hidden until you ask. Double-click a changed file to see its diff,
-then open it in VS Code at the changed line, copy the `git` command, or ask Claude about it.
+then open it in your editor at the changed line (VS Code by default; set `editorUrl` in the model), copy the
+`git` command, or ask Claude about it. `"editorUrl": ""` hides that button and keeps your local path out of the page.
 
 ![Diff card for one file](docs/diff.png)
 

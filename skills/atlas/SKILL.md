@@ -94,6 +94,8 @@ Hand-placed positions live in the viewer's browser storage. Rebuilding never mov
   "includeRoots": ["include", "src"],  // optional, C/C++: where <angle> includes are looked up
   "open": ["world"],                   // keep as is: the page starts at the top level
   "theme": "auto",                     // optional default: auto | light | dark | pastel | blueprint | neon (readers can switch)
+  "editorUrl": "vscode://file/{path}:{line}", // optional: the diff card's editor link ({path} = absolute file path,
+                                       // {line} = first changed line); "" hides the button and keeps the local path out of the page
   "root": { "id": "world", "kind": "world", "name": "Shelf", "children": [
     { "id": "members", "kind": "actor", "name": "Members", "summary": "People borrowing and lending books" },
     { "id": "shelf", "kind": "system", "name": "Shelf", "summary": "Neighbours lend each other books", "children": [
@@ -116,6 +118,10 @@ Hand-placed positions live in the viewer's browser storage. Rebuilding never mov
   "notes":  { "Services/UserService.java": "Google sign-in, new users, streaks." } // keys match the end of a path
 }
 ```
+
+**Editor link:** the diff card's "Open in editor" button follows `"editorUrl"` (default VS Code; e.g.
+`"idea://open?file={path}&line={line}"` for JetBrains). The default puts the repo's absolute local path in the
+page. For a page that will be published or shared, set `"editorUrl": ""`: the button goes away and so does the path.
 
 Kinds: `world` (the canvas), `actor`, `system`, `container`, `group` (default below containers), `datastore`,
 `outside`, `external`. Files are added automatically. Java/Kotlin package globs use dots:
