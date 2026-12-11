@@ -62,21 +62,42 @@ for (const f of files) {
 }
 
 // 3. Imports, per language. Each returns { local: [file], external: [package-ish name] }.
-// JS/TS: relative paths and tsconfig "paths" aliases (default "@/" -> repo root).
+// JS/TS: relative paths, then the "paths" aliases and "baseUrl" of the file's nearest tsconfig.json and the configs
+// it extends, so each app in a monorepo resolves through its own (default "@/" -> repo root).
 // An alias key ending in "*" matches a prefix, any other key only itself; the longest key wins.
-const aliases = [];
-try {
-  // Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
-  const ts = JSON.parse(fs.readFileSync(path.join(repo, "tsconfig.json"), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
-  const base = ts.compilerOptions?.baseUrl || ".";
-  for (const [k, v] of Object.entries(ts.compilerOptions?.paths || {})) {
-    const target = path.posix.join(base, String(v[0])).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
-    aliases.push({ key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) });
+// Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
+const readJsonc = (rel) => JSON.parse(fs.readFileSync(path.join(repo, rel), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
+// As tsc reads them: baseUrl is relative to the config that sets it, paths to baseUrl or else to the config that sets them.
+function tsOptions(rel, seen = new Set()) {
+  if (seen.has(rel)) return null;
+  seen.add(rel);
+  let ts;
+  try { ts = readJsonc(rel); } catch { return null; }
+  const dir = path.posix.dirname(rel), o = {}, c = ts.compilerOptions || {};
+  for (const e of [].concat(ts.extends || [])) if (String(e).startsWith(".")) Object.assign(o, tsOptions(path.posix.join(dir, /\.json$/.test(e) ? e : e + ".json"), seen));
+  if (c.baseUrl !== undefined) o.baseUrl = path.posix.join(dir, c.baseUrl);
+  if (c.paths) Object.assign(o, { paths: c.paths, pathsDir: dir });
+  return o;
+}
+const DEFAULT_ALIAS = { key: "@/", wild: true, pre: "", post: "" };
+const tsconfigs = new Map(); // folder -> { aliases, baseUrl } of its nearest tsconfig.json
+function tsconfigFor(dir) {
+  if (tsconfigs.has(dir)) return tsconfigs.get(dir);
+  const o = tsOptions(path.posix.join(dir, "tsconfig.json"));
+  let cfg;
+  if (!o) cfg = dir === "." ? { aliases: [DEFAULT_ALIAS], baseUrl: null } : tsconfigFor(path.posix.dirname(dir));
+  else {
+    const aliases = Object.entries(o.paths || {}).flatMap(([k, v]) => [].concat(v).map((t) => {
+      const target = path.posix.join(o.baseUrl ?? o.pathsDir, String(t)).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
+      return { key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) };
+    }));
+    aliases.sort((a, b) => b.key.length - a.key.length);
+    // The default goes last: ahead of the tsconfig's own "@/*" it sent every "@/x" to the repo root.
+    cfg = { aliases: [...aliases, DEFAULT_ALIAS], baseUrl: o.baseUrl ?? null };
   }
-  aliases.sort((a, b) => b.key.length - a.key.length);
-} catch {}
-// The default goes last: ahead of the tsconfig's own "@/*" it sent every "@/x" to the repo root.
-aliases.push({ key: "@/", wild: true, pre: "", post: "" });
+  tsconfigs.set(dir, cfg);
+  return cfg;
+}
 // Salesforce DX: each package directory in sfdx-project.json is one Apex namespace (force-app, 2gp-packages/<name>, …).
 let sfdxDirs = [];
 try {
@@ -104,14 +125,25 @@ function jsImports(f, text) {
   for (const s of specs) {
     const sf = lwcImport(f, s);
     if (sf) { local.push(sf); continue; }
-    let base = null;
-    if (s.startsWith(".")) base = path.posix.normalize(path.posix.join(path.posix.dirname(f), s));
-    else for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) { base = path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre); break; }
-    if (base === null) { external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]); continue; }
-    const hit = ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x));
-    if (hit) local.push(hit);
+    const hit = jsTarget(f, s);
+    if (hit === null) external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
+    else if (hit) local.push(hit);
   }
   return { local, external };
+}
+const fileAt = (base) => ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x));
+// The file an import names; "" when it is the repo's own but names no scanned file (a stylesheet, say); null for a package.
+function jsTarget(f, s) {
+  const dir = path.posix.dirname(f);
+  if (s.startsWith(".")) return fileAt(path.posix.normalize(path.posix.join(dir, s))) ?? "";
+  const { aliases, baseUrl } = tsconfigFor(dir);
+  let ours = false;
+  for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) {
+    const hit = fileAt(path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre));
+    if (hit) return hit;
+    ours = true;
+  }
+  return (baseUrl !== null && fileAt(path.posix.normalize(path.posix.join(baseUrl, s)))) || (ours ? "" : null);
 }
 // Java/Kotlin: package + class name index; explicit imports, wildcard imports, and same-package references.
 // Apex has no package or import lines: its package is the SFDX root, names are case-insensitive, and triggers

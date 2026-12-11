@@ -38,3 +38,20 @@ test('a tsconfig "@/*" path wins over the built-in "@/" default', () => {
     "lib/b.ts": "export const b = 1;\n",
   }), "app.ts -> lib/b.ts");
 });
+
+test("each app resolves through its own tsconfig, extends and baseUrl included", () => {
+  const edges = edgesOf({
+    "tsconfig.base.json": { compilerOptions: { paths: { "@shared/*": ["packages/shared/src/*"] } } },
+    "packages/shared/src/format.ts": "export const fmt = String;\n",
+    "apps/web/tsconfig.json": { extends: "../../tsconfig.base.json" },
+    "apps/web/src/main.ts": 'import { fmt } from "@shared/format";\n',
+    "apps/api/tsconfig.json": { compilerOptions: { baseUrl: "src", paths: { "~/*": ["./*"] } } },
+    "apps/api/src/server.ts": 'import express from "express";\nimport { users } from "routes/users";\nimport { db } from "~/db";\n',
+    "apps/api/src/routes/users.ts": "export const users = [];\n",
+    "apps/api/src/db.ts": "export const db = {};\n",
+  });
+  has(edges, "apps/web/src/main.ts -> packages/shared/src/format.ts");
+  has(edges, "apps/api/src/server.ts -> apps/api/src/routes/users.ts");
+  has(edges, "apps/api/src/server.ts -> apps/api/src/db.ts");
+  assert.equal(edges.size, 3, [...edges].join(", "));
+});
