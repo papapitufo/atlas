@@ -44,3 +44,14 @@ test("consecutive from-imports each make an arrow (#11)", () => {
   });
   for (const m of ["a", "b", "c", "d"]) assert.ok(edges.has(`app/main.py -> app/${m}.py`), `main -> ${m}: ${[...edges]}`);
 });
+
+test("a package under src/ in a project folder resolves from below src/", () => {
+  const edges = edgesOf({
+    "services/worker/src/worker/__init__.py": "",
+    "services/worker/src/worker/main.py": "from worker.jobs import run\nimport worker.queue\n",
+    "services/worker/src/worker/jobs.py": "def run(): pass\n",
+    "services/worker/src/worker/queue.py": "",
+  });
+  assert.ok(edges.has("services/worker/src/worker/main.py -> services/worker/src/worker/jobs.py"), [...edges].join(", "));
+  assert.ok(edges.has("services/worker/src/worker/main.py -> services/worker/src/worker/queue.py"), [...edges].join(", "));
+});

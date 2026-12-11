@@ -140,12 +140,13 @@ function jvmImports(f, text) {
   for (const p of scan) for (const { f: g, cls } of byPkg.get(p) || []) if (g !== f && words.has(cls)) local.add(g);
   return { local: [...local], external };
 }
-// Python: module index from file paths (with or without a leading src/), absolute and relative imports.
+// Python: module index from file paths (with or without the src/ folder above a package), absolute and relative imports.
 const pyMods = new Map();
 for (const f of files) if (langOf(f) === "py") {
   const mod = f.replace(/\.py$/, "").replace(/\/__init__$/, "").split("/").join(".");
   pyMods.set(mod, f);
-  const m = mod.match(/^(?:src|lib|app)\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
+  // A project in a subfolder (services/api/src/api/...) imports its package from below src/ too.
+  const m = mod.match(/^(?:src|lib|app)\.(.+)$/) || mod.match(/\.src\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
 }
 function pyImports(f, text) {
   const local = new Set(), external = [];
