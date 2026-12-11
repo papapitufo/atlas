@@ -30,11 +30,12 @@ const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "covera
 const exclude = (model.exclude || []).map(globRe);
 
 // 1. Files
-const files = [];
+const files = [], packageJsons = [];
 (function walk(dir) {
   for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name === "package.json") packageJsons.push(rel);
     if (e.isDirectory()) walk(rel);
     else if (exts.includes(path.extname(e.name)) && !e.name.endsWith(".d.ts") && (!APEX_DIR[path.extname(e.name)] || isApex(rel))) files.push(rel);
   }
@@ -63,7 +64,7 @@ for (const f of files) {
 
 // 3. Imports, per language. Each returns { local: [file], external: [package-ish name] }.
 // JS/TS: relative paths, then the "paths" aliases and "baseUrl" of the file's nearest tsconfig.json and the configs
-// it extends, so each app in a monorepo resolves through its own (default "@/" -> repo root).
+// it extends, so each app in a monorepo resolves through its own (default "@/" -> repo root), then workspace packages.
 // An alias key ending in "*" matches a prefix, any other key only itself; the longest key wins.
 // Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
 const readJsonc = (rel) => JSON.parse(fs.readFileSync(path.join(repo, rel), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
@@ -146,7 +147,32 @@ function jsTarget(f, s) {
     if (hit) return hit;
     ours = true;
   }
-  return (baseUrl !== null && fileAt(path.posix.normalize(path.posix.join(baseUrl, s)))) || (ours ? "" : null);
+  if (baseUrl !== null) { const hit = fileAt(path.posix.normalize(path.posix.join(baseUrl, s))); if (hit) return hit; }
+  return packageTarget(s) ?? (ours ? "" : null);
+}
+// Workspace packages: an import by the name in one of the repo's package.json files goes to that package's source.
+const workspace = new Map();
+for (const rel of packageJsons) try { const p = readJsonc(rel); if (typeof p.name === "string" && !workspace.has(p.name)) workspace.set(p.name, { dir: path.posix.dirname(rel), p }); } catch {}
+const pickExport = (t) => (typeof t === "string" ? t : Array.isArray(t) ? t.map(pickExport).find(Boolean) : t && typeof t === "object" ? pickExport(t.source ?? t.types ?? t.import ?? t.default ?? t.require) : undefined);
+function exportOf(exp, key) { // through conditions ("types", "import", …) and "./*" patterns
+  if (!exp || typeof exp !== "object" || Array.isArray(exp) || !Object.keys(exp).some((k) => k.startsWith("."))) return key === "." ? pickExport(exp) : undefined;
+  if (key in exp) return pickExport(exp[key]);
+  for (const [k, v] of Object.entries(exp)) {
+    const [pre, post] = k.split("*");
+    if (post !== undefined && key.startsWith(pre) && key.endsWith(post) && key.length >= pre.length + post.length) return pickExport(v)?.replace("*", key.slice(pre.length, key.length - post.length));
+  }
+}
+function packageTarget(s) {
+  const name = s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0], pkg = workspace.get(name);
+  if (!pkg) return null;
+  const sub = s.slice(name.length + 1), { p, dir } = pkg;
+  // Entries usually name build output (dist/x.js, dist/x.d.ts), which isn't scanned: look under src/ too.
+  for (const e of [exportOf(p.exports, sub ? "./" + sub : "."), ...(sub ? [] : [p.source, p.types, p.typings, p.module, p.main])]) if (typeof e === "string") {
+    const t = e.replace(/^\.\//, "").replace(/\.d\.[mc]?ts$/, "");
+    const hit = fileAt(path.posix.join(dir, t)) ?? fileAt(path.posix.join(dir, t.replace(/^(dist|build|lib|out)\//, "src/")));
+    if (hit) return hit;
+  }
+  return fileAt(path.posix.join(dir, "src", sub || "index")) ?? fileAt(path.posix.join(dir, sub || "index")) ?? "";
 }
 // Java/Kotlin: package + class name index; explicit imports, wildcard imports, and same-package references.
 // Apex has no package or import lines: its package is the SFDX root, names are case-insensitive, and triggers

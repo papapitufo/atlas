@@ -65,3 +65,24 @@ test('"./x.js" imports reach the TypeScript file they compile from', () => {
   });
   for (const f of ["a.ts", "b.mts", "c.tsx"]) has(edges, `src/main.ts -> src/${f}`);
 });
+
+test("an import by a workspace package's name reaches its source", () => {
+  const edges = edgesOf({
+    "packages/ui/package.json": { name: "@acme/ui", exports: { ".": "./dist/index.js", "./button": { types: "./dist/button.d.ts", import: "./dist/button.js" }, "./icons/*": "./dist/icons/*.js" } },
+    "packages/ui/src/index.ts": "export const Ui = 1;\n",
+    "packages/ui/src/button.tsx": "export const Button = () => null;\n",
+    "packages/ui/src/icons/star.tsx": "export const Star = () => null;\n",
+    "packages/utils/package.json": { name: "utils", main: "index.js" },
+    "packages/utils/index.ts": "export const pad = String;\n",
+    "apps/web/src/main.ts": [
+      'import { Ui } from "@acme/ui";',
+      'import { Button } from "@acme/ui/button";',
+      'import { Star } from "@acme/ui/icons/star";',
+      'import { pad } from "utils";',
+      'import React from "react";',
+      "",
+    ].join("\n"),
+  });
+  for (const f of ["ui/src/index.ts", "ui/src/button.tsx", "ui/src/icons/star.tsx", "utils/index.ts"]) has(edges, `apps/web/src/main.ts -> packages/${f}`);
+  assert.equal(edges.size, 4, [...edges].join(", "));
+});
