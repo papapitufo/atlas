@@ -64,7 +64,7 @@ for (const f of files) {
 // 3. Imports, per language. Each returns { local: [file], external: [package-ish name] }.
 // JS/TS: relative paths and tsconfig "paths" aliases (default "@/" -> repo root).
 // An alias key ending in "*" matches a prefix, any other key only itself; the longest key wins.
-const aliases = [{ key: "@/", wild: true, pre: "", post: "" }];
+const aliases = [];
 try {
   // Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
   const ts = JSON.parse(fs.readFileSync(path.join(repo, "tsconfig.json"), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
@@ -75,6 +75,8 @@ try {
   }
   aliases.sort((a, b) => b.key.length - a.key.length);
 } catch {}
+// The default goes last: ahead of the tsconfig's own "@/*" it sent every "@/x" to the repo root.
+aliases.push({ key: "@/", wild: true, pre: "", post: "" });
 // Salesforce DX: each package directory in sfdx-project.json is one Apex namespace (force-app, 2gp-packages/<name>, …).
 let sfdxDirs = [];
 try {
