@@ -78,6 +78,18 @@ git clone https://github.com/papapitufo/atlas ~/atlas
 
 Don't install both the plugin and the linked skill, or `/atlas` will show up twice.
 
+**In Pi.** The repo is also a [Pi](https://pi.dev) package (`package.json` → `pi`): the skill, plus an extension
+(`extensions/atlas.ts`) that does what the hooks do, so agent turns show up on the second row too.
+
+```
+pi install git:github.com/papapitufo/atlas     # or a local clone: pi install ~/src/atlas
+```
+
+Then run `/skill:atlas` in a repo. Start a new session (or `/reload`) after installing. Pi has no artifact
+publishing, so you get the path to `.atlas/atlas.html`; "Ask Claude" in the page falls back to copying a prompt you
+can paste into Pi. The extension runs the hook with Pi's own Node; set `ATLAS_NODE` to use another one. Don't also
+link `skills/atlas` into `~/.agents/skills`, or the skill loads twice.
+
 **What gets stored.** Snapshots are git trees under `refs/atlas/turns/`, and the log is `.git/atlas/turns.jsonl`.
 Neither is pushed, and your branch, staged files and stash are never touched. To clear them:
 `rm -r .git/atlas && git for-each-ref --format='%(refname)' refs/atlas | xargs -n1 git update-ref -d`.
@@ -121,9 +133,11 @@ claude plugin update atlas@atlas
 
 Then start a new session. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
+In Pi: `pi update --extensions` (a local path install picks up changes on `/reload`).
+
 ## Releasing
 
-1. Raise `version` in `.claude-plugin/plugin.json`. Without this, people who already installed Atlas won't get the changes.
+1. Raise `version` in `.claude-plugin/plugin.json` (and the same `version` in `package.json`, for Pi). Without this, people who already installed Atlas won't get the changes.
 2. Add an entry to `CHANGELOG.md`.
 3. Commit, then tag and push: `git tag v0.3.0 && git push origin main v0.3.0`.
 

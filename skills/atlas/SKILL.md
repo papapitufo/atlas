@@ -73,7 +73,8 @@ repos that have `.atlas/model.json`: a snapshot of the working tree when the per
 stops, kept as git trees under `refs/atlas/turns/`, with the prompt in `.git/atlas/turns.jsonl` (inside `.git`, so
 never committed or pushed). The build shows them as a second, purple row above the commits, and the hook rebuilds the
 page after any turn that changed files or moved HEAD. Turns that changed nothing are skipped. Publishing still only
-happens when `/atlas` runs.
+happens when `/atlas` runs. In Pi, the package's extension (`extensions/atlas.ts`) runs the same hook, and the skill
+is `/skill:atlas`.
 
 **Asking Claude:** right-clicking a box offers Explain / How does it connect / What's risky / Ask a question.
 The page sends Claude the map around that box (names, summaries, file paths, connections, columns), not the

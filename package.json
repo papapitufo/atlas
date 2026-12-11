@@ -1,0 +1,25 @@
+{
+  "name": "atlas",
+  "version": "0.3.1",
+  "description": "See any codebase as nested boxes you open in place: app, then containers, then groups, then files, with arrows and gateways between them.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/papapitufo/atlas",
+  "keywords": ["pi-package"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/ && bash test/smoke.sh"
+  },
+  "pi": {
+    "extensions": ["./extensions/atlas.ts"],
+    "skills": ["./skills"],
+    "changelogPath": ""
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": { "optional": true }
+  }
+}
