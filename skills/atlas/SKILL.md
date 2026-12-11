@@ -11,7 +11,7 @@ box in place, arrows attach to the deepest open box, and arrows leaving an open 
 its border. Hovering shows one line. Your job is the **meaning**. The builder works out the **facts**.
 
 Files in this skill's folder (the base directory shown when this skill loads):
-- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, C/C++, and Apex classes/triggers and Lightning Web
+- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, C/C++, Go, and Apex classes/triggers and Lightning Web
   Components for Salesforce DX), places every file in your groups, derives arrows
   from real imports, detects outside services, and writes `atlas.html` + `index.json` beside the model.
 - `viewer.html`: the page. **Don't restyle or edit it** for a single repo.
@@ -118,7 +118,8 @@ Hand-placed positions live in the viewer's browser storage. Rebuilding never mov
 
 Kinds: `world` (the canvas), `actor`, `system`, `container`, `group` (default below containers), `datastore`,
 `outside`, `external`. Files are added automatically. Java/Kotlin package globs use dots:
-`"packages": ["software.amazon.awssdk.*"]`. A datastore with no files of its own can use `detect` (for example
+`"packages": ["software.amazon.awssdk.*"]`. Go
+package globs are full module paths: `"packages": ["github.com/aws/aws-sdk-go-v2/**"]`. A datastore with no files of its own can use `detect` (for example
 `"text": "JpaRepository<"`).
 
 **C/C++:** arrows come from `#include`. A quoted include looks next to the including file first, then at the
@@ -128,6 +129,10 @@ set `"includeRoots": ["libs", "include"]` in the model for anything else. An inc
 the repo is external, named by its first segment, so `<linux/videodev2.h>` reaches an outside service declared
 with `"packages": ["linux"]`. Headers are boxes of their own: mark a utility header every file pulls in
 (`log.h`, `utils.h`) `"quiet": true`, or the map is a hairball.
+
+**Go:** `go.mod` (one or several) turns import paths into repo folders. A file links to the files of an
+imported package that declare the names it uses, and to files of its own package whose top-level names it uses.
+`vendor/` and `testdata/` are always skipped; add `"**/*_test.go"` to `exclude` to leave tests off the map.
 
 **Salesforce DX:** each package directory in `sfdx-project.json` (`force-app`, `2gp-packages/<name>`, …) is one
 Apex namespace. A class links to the classes in its own namespace whose names it uses. LWC `c/…` and

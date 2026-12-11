@@ -3,6 +3,10 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
+## Unreleased
+
+- **Go.** Imports resolve through `go.mod`, and a file links to the files that declare the names it uses.
+
 ## 0.3.1 (2026-12-10)
 
 - **Short file names for long paths** (#8, by moshethebeadle). File boxes keep their path inside the group, as

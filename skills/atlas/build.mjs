@@ -21,12 +21,12 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
 const exts = model.extensions || Object.keys(LANG);
-const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "coverage", "__pycache__", "venv", ".venv", "site-packages", "vendor", "Pods", ".gradle"];
+const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "coverage", "__pycache__", "venv", ".venv", "site-packages", "vendor", "Pods", ".gradle", "testdata"];
 const exclude = (model.exclude || []).map(globRe);
 
 // 1. Files
@@ -243,7 +243,59 @@ function cppImports(f, text) {
   }
   return { local: [...local], external };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports };
+// Go: a package is a folder, and go.mod gives the module path, so an import path names a folder in the repo.
+// A file links to the files of an imported package that declare the names it uses (alias.Name), and to the files of
+// its own package whose top-level names it uses. Methods aren't indexed: they're reached through values, not names.
+const goFiles = files.filter((f) => langOf(f) === "go");
+const goMods = []; // { mod, dir }
+if (goFiles.length) (function walk(dir) {
+  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.isDirectory()) walk(rel);
+    else if (e.name === "go.mod") { const m = fs.readFileSync(path.join(repo, rel), "utf8").match(/^module\s+"?([^\s"]+)"?/m); if (m) goMods.push({ mod: m[1], dir }); }
+  }
+})("");
+const goCode = (text) => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*'/g, " ");
+function goNames(code) { // top-level funcs, types, vars and consts, including those in ( … ) blocks
+  const names = new Set(), add = (list) => list.split(",").map((x) => x.trim()).forEach((x) => x && x !== "_" && names.add(x));
+  for (const m of code.matchAll(/^func\s+(\w+)/gm)) if (m[1] !== "init" && m[1] !== "main") names.add(m[1]);
+  for (const m of code.matchAll(/^(?:type|var|const)\s+(\w+(?:\s*,\s*\w+)*)/gm)) add(m[1]);
+  for (const m of code.matchAll(/^(?:type|var|const)\s*\(([\s\S]*?)^\)/gm)) for (const l of m[1].matchAll(/^\t(\w+(?:\s*,\s*\w+)*)/gm)) add(l[1]);
+  return names;
+}
+const goPkgs = new Map(); // folder -> [{ f, dir, pkg, names, init }]
+for (const f of goFiles) {
+  const code = goCode(src.get(f)), dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+  const info = { f, dir, pkg: (code.match(/^package\s+(\w+)/m) || [])[1] || "", names: goNames(code), init: /^func\s+init\s*\(/m.test(code) };
+  (goPkgs.get(dir) || goPkgs.set(dir, []).get(dir)).push(info);
+}
+const goDirOf = (imp) => { // the repo folder an import path names, by the longest matching module path
+  let best = null;
+  for (const m of goMods) if ((imp === m.mod || imp.startsWith(m.mod + "/")) && (!best || m.mod.length > best.mod.length)) best = m;
+  return best ? [best.dir, imp.slice(best.mod.length + 1)].filter(Boolean).join("/") : null;
+};
+function goImports(f, text) {
+  // from the text given, not the index: history scans old versions of files, some no longer in the tree
+  const code = goCode(text), me = { dir: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", pkg: (code.match(/^package\s+(\w+)/m) || [])[1] || "" };
+  const local = new Set(), external = [], specs = [];
+  const head = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  for (const m of head.matchAll(/^import\s*\(([^)]*)\)/gm)) for (const s of m[1].matchAll(/^\s*([\w.]+\s+)?"([^"]+)"/gm)) specs.push([s[1]?.trim(), s[2]]);
+  for (const m of head.matchAll(/^import\s+([\w.]+\s+)?"([^"]+)"/gm)) specs.push([m[1]?.trim(), m[2]]);
+  const words = new Set(code.match(/\w+/g)), sel = new Map();
+  for (const m of code.matchAll(/\b(\w+)\.(\w+)/g)) (sel.get(m[1]) || sel.set(m[1], new Set()).get(m[1])).add(m[2]);
+  for (const [alias, imp] of specs) {
+    const dir = goDirOf(imp), pkg = dir === null ? [] : (goPkgs.get(dir) || []).filter((x) => !x.f.endsWith("_test.go"));
+    if (!pkg.length) { if (dir === null) external.push(imp); continue; }
+    const used = alias === "." ? words : sel.get(alias || pkg[0].pkg) || new Set();
+    let hit = alias === "_" ? pkg.filter((x) => x.init) : pkg.filter((x) => [...x.names].some((n) => used.has(n)));
+    if (!hit.length) hit = pkg; // the import is real even when no name is matched
+    for (const x of hit) local.add(x.f);
+  }
+  for (const x of goPkgs.get(me.dir) || []) if (x.f !== f && x.pkg === me.pkg && [...x.names].some((n) => words.has(n))) local.add(x.f);
+  return { local: [...local].filter((x) => x !== f), external };
+}
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -347,6 +399,7 @@ for (const t of tables.values()) t.refs = [...new Set(t.refs.map((r) => (tables.
 function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
+  else if (langOf(f) === "go") body = body.replace(/^\/\/(go:build|\s*\+build|\s*Code generated)[^\n]*$/gm, "").replace(/^import\s*\([^)]*\)/m, "").replace(/^\s*(package|import)\s[^\n]*$/gm, "");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
   body = body.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
   let s = "";
@@ -429,7 +482,7 @@ const noteFor = (f) => { for (const [k, v] of Object.entries(model.notes || {}))
 // (src/main/java) never count, generic names (index, page, route, __init__) keep their folder, and a prefix every top-level module shares
 // ("OrderService-") is dropped. The full path stays in the tooltip.
 const JVM_LAYOUT = /(^|\/)src\/(main|test)\/(java|kotlin|scala|groovy|resources)(?=\/)/;
-const GENERIC = /^(index|page|layout|route|loading|error|template|default|not-found|mod|main|__init__|__main__|package-info|\+page|\+layout|\+server)$/i;
+const GENERIC = /^(index|page|layout|route|loading|error|template|default|not-found|mod|main|doc|__init__|__main__|package-info|\+page|\+layout|\+server)$/i;
 const tops = [...new Set([...owner.keys()].filter((f) => f.includes("/")).map((f) => f.split("/")[0]))];
 let modPre = tops.length > 1 ? tops.reduce((a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, i); }) : "";
 modPre = modPre.slice(0, Math.max(modPre.search(/[-_.][^-_.]*$/) + 1, 0)); // cut back to a separator
@@ -639,6 +692,7 @@ const DECL = {
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
   py: /^\s*(async\s+)?(def|class)\s+\w+|^[A-Z_][A-Z0-9_]*\s*=/,
   cpp: /^\s*(#\s*define\s+\w+|(template\s*<.*>\s*)?(class|struct|union|namespace|enum(\s+class)?|using)\s+\w+|[\w~][\w:*&<>, ]*\([^)]*\)\s*(const\s*)?[{;:])/,
+  go: /^(func|type|var|const)\b/,
 };
 function outline(f, text) {
   const re = DECL[langOf(f)] || DECL.js;
