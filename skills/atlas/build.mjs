@@ -131,7 +131,10 @@ function jsImports(f, text) {
   }
   return { local, external };
 }
-const fileAt = (base) => ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x));
+// TypeScript ESM imports name the compiled file: "./util.js" for util.ts.
+const TS_OF = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+const fileAt = (base) => ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x))
+  ?? (TS_OF[path.posix.extname(base)] || []).map((x) => base.replace(/\.\w+$/, x)).find((x) => fileSet.has(x));
 // The file an import names; "" when it is the repo's own but names no scanned file (a stylesheet, say); null for a package.
 function jsTarget(f, s) {
   const dir = path.posix.dirname(f);

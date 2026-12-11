@@ -55,3 +55,13 @@ test("each app resolves through its own tsconfig, extends and baseUrl included",
   has(edges, "apps/api/src/server.ts -> apps/api/src/db.ts");
   assert.equal(edges.size, 3, [...edges].join(", "));
 });
+
+test('"./x.js" imports reach the TypeScript file they compile from', () => {
+  const edges = edgesOf({
+    "src/main.ts": 'import { a } from "./a.js";\nimport { b } from "./b.mjs";\nimport { C } from "./c.jsx";\n',
+    "src/a.ts": "export const a = 1;\n",
+    "src/b.mts": "export const b = 1;\n",
+    "src/c.tsx": "export const C = () => null;\n",
+  });
+  for (const f of ["a.ts", "b.mts", "c.tsx"]) has(edges, `src/main.ts -> src/${f}`);
+});
