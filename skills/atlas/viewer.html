@@ -182,7 +182,7 @@ svg#edges.hide{opacity:0}
 <div id="ask" role="dialog" aria-label="Ask about this box"><header><b id="askT"></b><button id="askX" type="button" aria-label="Close">×</button></header><div class="log" id="askLog"></div><form id="askF"><input id="askI" autocomplete="off" placeholder="Ask about this…"><button type="submit">Ask</button></form></div>
 <div id="cap"><b id="capT"></b><span id="capM"></span><button id="openChg" type="button">Open changes</button></div>
 <div id="tl"><div id="lanes"><div class="lane" id="laneT"><span class="lbl">Claude</span><div id="tticks" class="ticks t" role="toolbar" aria-label="Claude turns"></div></div><div class="lane" id="laneC"><span class="lbl">Commits</span><div id="ticks" class="ticks" role="toolbar" aria-label="Commits"></div></div></div><button id="now" type="button" class="on" title="Back to the current code (Esc)">Now</button></div>
-<div id="diff" role="dialog" aria-label="Diff"><header><b id="diffT"></b><a id="diffEd" href="#" rel="noopener">Open in VS Code</a><button id="diffCp" type="button">Copy git command</button><button id="diffAsk" type="button">Ask</button><button class="x" id="diffX" type="button" aria-label="Close">×</button></header><pre id="diffB"></pre></div>
+<div id="diff" role="dialog" aria-label="Diff"><header><b id="diffT"></b><a id="diffEd" href="#" rel="noopener">Open in editor</a><button id="diffCp" type="button">Copy git command</button><button id="diffAsk" type="button">Ask</button><button class="x" id="diffX" type="button" aria-label="Close">×</button></header><pre id="diffB"></pre></div>
 <div id="ui"><button id="zout" type="button" aria-label="Zoom out" title="Zoom out (−)">−</button><button id="zin" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button><select id="theme" aria-label="Colour theme" title="Colour theme (T)"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option><option value="pastel">Pastel</option><option value="blueprint">Blueprint</option><option value="neon">Neon</option></select><button id="fit" type="button" title="Fit (0)">Fit</button><button id="tidy" type="button">Tidy</button><button id="reset" type="button">Close all</button></div>
 <script>const DATA=/*__DATA__*/null</script>
 <script src="https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js"></script>
@@ -694,11 +694,14 @@ async function showDiff(path) {
   const shas = info ? info.commits : [];
   const f0 = shas.map((h) => byH.get(h)).flatMap((c) => c.files.filter((f) => f.p === path))[0];
   document.getElementById("diffT").textContent = path;
-  const ed = document.getElementById("diffEd"); ed.href = `vscode://file/${encodeURI(H.repoPath + "/" + path)}:${f0?.line || 1}`;
+  // Pages built before "editorUrl" existed carry only repoPath: keep their VS Code link.
+  const tpl = H.editorUrl ?? (H.repoPath ? "vscode://file/{path}:{line}" : "");
+  const ed = document.getElementById("diffEd"); ed.style.display = tpl ? "" : "none";
+  ed.href = tpl ? tpl.replaceAll("{path}", encodeURI(H.repoPath + "/" + path)).replaceAll("{line}", f0?.line || 1) : "#";
   diffBox.dataset.path = path; diffBox.classList.add("on");
   const body = document.getElementById("diffB"); body.textContent = "Loading…";
   const data = await loadDiffs();
-  if (!data) { body.textContent = "The diff isn't available here. Copy the git command, or open the file in your editor."; return; }
+  if (!data) { body.textContent = tpl ? "The diff isn't available here. Copy the git command, or open the file in your editor." : "The diff isn't available here. Copy the git command."; return; }
   let html = "";
   for (const h of shas) {
     const c = byH.get(h), patch = data[h]?.[path];
