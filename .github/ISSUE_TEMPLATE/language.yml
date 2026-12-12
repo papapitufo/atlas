@@ -1,0 +1,26 @@
+name: Language or framework support
+description: Ask for arrows, tables or summaries in a language or framework Atlas doesn't read yet
+labels: [enhancement]
+body:
+  - type: input
+    id: lang
+    attributes:
+      label: Language or framework
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How does one file refer to another?
+      description: Import syntax, how paths resolve (module files, package folders, include roots), and anything unusual.
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: A public repo to try it on
+  - type: dropdown
+    id: pr
+    attributes:
+      label: Would you like to send the pull request?
+      options: ["Yes", "Maybe, with some pointers", "No"]

@@ -5,7 +5,8 @@
 //                       under refs/atlas/turns/<id>/{a,b} and log the turn in .git/atlas/turns.jsonl.
 //                       Rebuild the page (in the background) when a turn changed files or HEAD moved.
 // Snapshots are git trees written through a private index, so the real index, branch and stash are untouched,
-// and edits made any way (Edit, Write, Bash, moves) are caught. Only repos with .atlas/model.json are recorded.
+// and edits made any way (Edit, Write, Bash, moves) are caught. Only repos with .atlas/model.json are recorded, and
+// only once /atlas (build.mjs) has run in this clone: it leaves .git/atlas/enabled, which cloning never copies.
 // Prints nothing (UserPromptSubmit output would reach Claude) and always exits 0.
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +29,7 @@ function main() {
   const model = path.join(top, ".atlas", "model.json"); if (!fs.existsSync(model)) return;
   const git = (a, env) => run(top, a, env);
   const gdir = path.resolve(top, git(["rev-parse", "--git-dir"]) || ".git");
-  const dir = path.join(gdir, "atlas"); fs.mkdirSync(dir, { recursive: true });
+  const dir = path.join(gdir, "atlas"); if (!fs.existsSync(path.join(dir, "enabled"))) return;
   const sid = String(j.session_id || "session").replace(/[^\w-]/g, "").slice(0, 64) || "session";
   const stateF = path.join(dir, `turn-${sid}.json`);
 
@@ -60,7 +61,7 @@ function main() {
   }
   if (changed || h !== st.head) {
     const build = path.join(path.dirname(fileURLToPath(import.meta.url)), "build.mjs");
-    spawn(process.execPath, [build, model], { cwd: top, detached: true, stdio: "ignore" }).unref();
+    spawn(process.execPath, [build, model], { cwd: top, detached: true, stdio: "ignore", env: { ...process.env, ATLAS_HOOK: "1" } }).unref();
   }
   // a turn that continues (another Stop for the same prompt) counts from here
   fs.writeFileSync(stateF, JSON.stringify({ ...st, a: b, head: h }));

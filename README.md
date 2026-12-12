@@ -35,7 +35,8 @@ Claude touched, including work that isn't committed yet, edits made from the she
 rebuilds itself after each turn. Your prompts stay inside `.git/atlas/`, so they're never committed or pushed.
 
 **Read the diff when you want it.** Diffs stay hidden until you ask. Double-click a changed file to see its diff,
-then open it in VS Code at the changed line, copy the `git` command, or ask Claude about it.
+then open it in your editor at the changed line (VS Code by default; set `editorUrl` in the model), copy the
+`git` command, or ask Claude about it. `"editorUrl": ""` hides that button and keeps your local path out of the page.
 
 ![Diff card for one file](docs/diff.png)
 
@@ -45,6 +46,10 @@ question (whole files for the most connected, outlines for the rest), with secre
 share the page with can read that code too. Build with `--no-source` to leave it out. Asking inside the page works when it's published as a
 Claude artifact (`/atlas` does this for you); anywhere else, "Copy for Claude Code" gives you a prompt to paste.
 
+**Keep it local.** `/atlas` publishes the page as a private Claude artifact. The published copy holds the code for Ask,
+the diffs and your prompts on the Claude row, but never your local folder path. To keep everything on your machine, run
+`/atlas local` or set `"publish": false` in `.atlas/model.json`: you get the path to `atlas.html` instead.
+
 ## Install
 
 ```
@@ -52,12 +57,13 @@ Claude artifact (`/atlas` does this for you); anywhere else, "Copy for Claude Co
 /plugin install atlas@atlas
 ```
 
-Then run `/atlas` in any repo (JS/TS, Java/Kotlin, Python, Rust, Salesforce Apex and LWC). Run it again later to refresh the map and history.
+Then run `/atlas` in any repo (JS/TS, Java/Kotlin, Python, C/C++, Go, Rust, Salesforce Apex and LWC). Run it again later to refresh the map and history.
 
 Installing the plugin also turns on the Claude row. Start a new session afterwards, because hooks load when a
 session starts. From then on, each turn that changes code in a repo with an atlas (`.atlas/model.json`) is
-recorded, and the local `atlas.html` rebuilds itself. Repos without an atlas are ignored. To update the
-published copy, run `/atlas` again.
+recorded, and the local `atlas.html` rebuilds itself. Repos without an atlas are ignored, and so is a cloned repo
+that ships its own `.atlas/model.json`, until you run `/atlas` in it yourself. To update the published copy, run
+`/atlas` again.
 
 **From a local clone.** Point Claude Code at the folder instead:
 
@@ -79,9 +85,41 @@ git clone https://github.com/papapitufo/atlas ~/atlas
 
 Don't install both the plugin and the linked skill, or `/atlas` will show up twice.
 
+**In Pi.** The repo is also a [Pi](https://pi.dev) package (`package.json` → `pi`): the skill, plus an extension
+(`extensions/atlas.ts`) that does what the hooks do, so agent turns show up on the second row too.
+
+```
+pi install git:github.com/papapitufo/atlas     # or a local clone: pi install ~/src/atlas
+```
+
+Then run `/skill:atlas` in a repo. Start a new session (or `/reload`) after installing. Pi has no artifact
+publishing, so you get the path to `.atlas/atlas.html`; "Ask Claude" in the page falls back to copying a prompt you
+can paste into Pi. The extension runs the hook with Pi's own Node; set `ATLAS_NODE` to use another one. Don't also
+link `skills/atlas` into `~/.agents/skills`, or the skill loads twice.
+
 **What gets stored.** Snapshots are git trees under `refs/atlas/turns/`, and the log is `.git/atlas/turns.jsonl`.
-Neither is pushed, and your branch, staged files and stash are never touched. To clear them:
-`rm -r .git/atlas && git for-each-ref --format='%(refname)' refs/atlas | xargs -n1 git update-ref -d`.
+Neither is pushed, and your branch, staged files and stash are never touched. Running `/atlas` also leaves
+`.git/atlas/enabled`, which turns recording on for that clone. To stop recording in one repo, delete that file. To clear
+everything: `rm -r .git/atlas && git for-each-ref --format='%(refname)' refs/atlas | xargs -n1 git update-ref -d`.
+
+## Privacy and safety
+
+**What runs on your machine.** The plugin's hooks run on every prompt in every Claude Code session, because that's how
+plugin hooks work. Outside a repo with an atlas, they check for `.atlas/model.json` and stop. They read nothing and
+send nothing. In a repo where you ran `/atlas`, they snapshot the working tree with git and rebuild the local page.
+A repo you cloned that ships its own `.atlas/model.json` is left alone until you run `/atlas` in it yourself, because
+the opt-in marker lives in `.git`, which a clone never copies. Neither the hooks nor the builder run code from the repo;
+they call `git` without a shell and read files as text.
+
+**What leaves your machine.** Only what `/atlas` publishes, as a private Claude artifact that only you can open until
+you share it:
+the map, the code *Ask Claude* reads (secret-looking values masked), the diffs, and your prompts on the Claude row. Never
+your local folder path. Leave out the code with `--no-source` or `"source": false`, the diffs with `--no-diffs`, and the
+history with `--no-history`. To publish nothing at all, use `/atlas local` or `"publish": false`.
+
+**Reporting a security problem.** Please don't open a public issue. Use
+[Report a vulnerability](https://github.com/papapitufo/atlas/security/advisories/new) on the Security tab instead.
+
 
 ## How it works
 
@@ -93,7 +131,7 @@ Neither is pushed, and your branch, staged files and stash are never touched. To
 - `skills/atlas/viewer.html` is the page: ELK.js layout, hand-drawn bundled arrows, no framework.
 
 ```
-node skills/atlas/build.mjs <repo>/.atlas/model.json --summary    # also: --commits N, --since DATE, --no-history, --no-source
+node skills/atlas/build.mjs <repo>/.atlas/model.json --summary    # also: --commits N, --since DATE, --no-history, --no-source, --share
 ```
 
 See `skills/atlas/SKILL.md` for the model schema, and `skills/atlas/examples/shelf.json` for a full example.
@@ -122,11 +160,23 @@ claude plugin update atlas@atlas
 
 Then start a new session. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
+**Updating from before 0.5.0:** run `/atlas` once in each repo that has an atlas. Until you do, its Claude row stops
+recording, because the hook now only acts where `/atlas` has run in that clone.
+
+In Pi: `pi update --extensions` (a local path install picks up changes on `/reload`).
+
 ## Releasing
 
-1. Raise `version` in `.claude-plugin/plugin.json`. Without this, people who already installed Atlas won't get the changes.
+1. Raise `version` in `.claude-plugin/plugin.json` (and the same `version` in `package.json`, for Pi). Without this, people who already installed Atlas won't get the changes.
 2. Add an entry to `CHANGELOG.md`.
-3. Commit, then tag and push: `git tag v0.3.0 && git push origin main v0.3.0`.
+3. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+4. Create the GitHub release from the changelog entry: `gh release create vX.Y.Z --title "Atlas X.Y.Z" --notes-file <entry>`.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out and what a
+pull request needs. Report security problems privately, through
+[Report a vulnerability](https://github.com/papapitufo/atlas/security/advisories/new).
 
 ## License
 

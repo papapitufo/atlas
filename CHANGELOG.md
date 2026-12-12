@@ -5,12 +5,43 @@ update, so raise it with every release (see "Releasing" in the README).
 
 ## Unreleased
 
-- **Rust.** `.rs` files get arrows from real `use` trees and `crate::` / `super::` / `self::` paths, with one module
+- **Rust** (#17, by zdcthomas). `.rs` files get arrows from real `use` trees and `crate::` / `super::` / `self::` paths, with one module
   index per Cargo package, across workspace crates and through `pub use x::*`. Outside crates match `detect.packages`
   by the name the code uses (`aws_sdk_s3`). SeaORM entities and SQL in strings link Rust code to tables. Opening
   `//!` comments become file summaries.
+- **Better file summaries** (#3). Legal banners are skipped whatever their first word (`ACME CONFIDENTIAL … Copyright
+  (c) …`), and so are tool directives (`eslint-disable`, `deno-lint-ignore-file`) and `=====` rules. An `@description`,
+  `@file` or `@fileoverview` tag wins over the plain comment. `"summaryIgnore"` in the model drops anything
+  project-specific. A description that credits ported code mid-sentence is kept.
 
-## 0.3.1 (2026-12-10)
+## 0.5.0 - 2026-12-11
+
+- **Turns are recorded only where you ran `/atlas`.** The hook used to act in any repo with `.atlas/model.json`,
+  including one you'd just cloned that shipped its own. Now a build leaves `.git/atlas/enabled` (git never clones
+  it), and the hook does nothing without it. **After updating, run `/atlas` once in each repo** to keep its Claude row.
+- **Keep it local.** `/atlas local`, or `"publish": false` in the model, skips publishing and gives you the file path.
+- **Published pages leave out your local path.** `/atlas` publishes a copy built with `--share`: no repo path and no
+  editor button.
+- **Editor link** (#16, reported by sebastientaggart). The diff card's "Open in editor" button follows `"editorUrl"` in
+  the model (default `vscode://file/{path}:{line}`). `""` hides the button and leaves the local path out of the page.
+- **Fix:** "Copy git command" quotes file names, so a file named like `x;curl …|sh;.ts` can't run a command
+  when you paste it into a terminal.
+
+## 0.4.0 - 2026-12-11
+
+- **Go** (#13, by icholy). Imports resolve through `go.mod` (one or several), and a file links to the files that
+  declare the names it uses (`store.Open` → `store.go`), not the whole package. `testdata/` is skipped.
+- **C/C++** (#10, by brtmax). Arrows come from `#include`, resolved the way the compiler does. Include roots default
+  to the repo root, `include` and `src`; set `"includeRoots"` in the model for anything else.
+- **JS/TS monorepos** (#15, by felipelube). Each file resolves through its nearest `tsconfig.json` (with `extends`
+  and `baseUrl`), imports by a workspace package's name reach that package's source, and `./util.js` reaches
+  `util.ts`. A tsconfig `"@/*"` now wins over the built-in default.
+- **Python** (#14, by felipelube; fixes #11). Every `from … import` line is read (one could swallow the next), and
+  projects in a subfolder with a `src/` layout resolve their own package.
+- **Pi** (#12, by codeslinger). The repo is also a [Pi](https://pi.dev) package: `pi install git:github.com/papapitufo/atlas`,
+  then `/skill:atlas`. Its extension records agent turns with the same hook.
+
+## 0.3.1 - 2026-12-10
 
 - **Short file names for long paths** (#8, by moshethebeadle). File boxes keep their path inside the group, as
   before, when it's short (up to 4 parts, 32 characters). Longer paths shrink: Java/Kotlin/Apex files show the class
@@ -24,7 +55,7 @@ update, so raise it with every release (see "Releasing" in the README).
 - **Fix:** extensions Atlas has no import reader for (Go, C#, Ruby…) no longer crash the build. Their files are
   placed, counted and in the history, just without arrows (#9, by dh1011; fixes #2).
 
-## 0.3.0 (2026-12-10)
+## 0.3.0 - 2026-12-10
 
 - **Ask Claude reads the code.** Answers no longer stop at "I only have the map". The page sends Claude the code under
   the box you ask about, within limits: about 60 KB per question. A file comes with the files it talks to. A group
@@ -33,7 +64,7 @@ update, so raise it with every release (see "Releasing" in the README).
   Secret-looking values (API keys, tokens, passwords, private keys) are masked, in diffs too.
 - **Off switch.** `--no-source`, or `"source": false` in the model, leaves the code out of a map you want to share.
 
-## 0.2.0 (2026-12-08)
+## 0.2.0 - 2026-12-08
 
 - **Claude row.** The plugin's hook records what each Claude turn changes. Turns show on a purple row above the
   commits, labelled with your prompt, and the page rebuilds itself after each turn. Prompts stay in `.git/atlas/`.
@@ -43,7 +74,7 @@ update, so raise it with every release (see "Releasing" in the README).
   `+`, `−` and `0` keys.
 - The timeline's Now button no longer hides behind the toolbar.
 
-## 0.1.0 (2026-12-07)
+## 0.1.0 - 2026-12-07
 
 First public version: nested boxes you open in place, arrows and gateways, database tables, Ask Claude, and a
 commit timeline with diffs.

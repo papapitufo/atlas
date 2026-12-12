@@ -2,7 +2,8 @@
 // Atlas builder: a model (the meaning: boxes, names, which files each group owns) + a scan of the repo (the facts:
 // files, imports, outside services) -> one self-contained HTML page.
 //
-//   node build.mjs <repo>/.atlas/model.json [--out file.html]
+//   node build.mjs <repo>/.atlas/model.json [--out file.html] [--share]
+//   --share: the copy to publish. Leaves out the repo's local path (and with it the editor button).
 //
 // The repo is model.repo (relative to the model file), or the folder above .atlas/. The page goes beside the model.
 import fs from "node:fs";
@@ -21,20 +22,21 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".rs": "rs" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
 const exts = model.extensions || Object.keys(LANG);
-const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "coverage", "__pycache__", "venv", ".venv", "site-packages", "vendor", "Pods", ".gradle"];
+const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "coverage", "__pycache__", "venv", ".venv", "site-packages", "vendor", "Pods", ".gradle", "testdata"];
 const exclude = (model.exclude || []).map(globRe);
 
 // 1. Files
-const files = [];
+const files = [], packageJsons = [];
 (function walk(dir) {
   for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name === "package.json") packageJsons.push(rel);
     if (e.isDirectory()) walk(rel);
     else if (exts.includes(path.extname(e.name)) && !e.name.endsWith(".d.ts") && (!APEX_DIR[path.extname(e.name)] || isApex(rel))) files.push(rel);
   }
@@ -62,19 +64,42 @@ for (const f of files) {
 }
 
 // 3. Imports, per language. Each returns { local: [file], external: [package-ish name] }.
-// JS/TS: relative paths and tsconfig "paths" aliases (default "@/" -> repo root).
+// JS/TS: relative paths, then the "paths" aliases and "baseUrl" of the file's nearest tsconfig.json and the configs
+// it extends, so each app in a monorepo resolves through its own (default "@/" -> repo root), then workspace packages.
 // An alias key ending in "*" matches a prefix, any other key only itself; the longest key wins.
-const aliases = [{ key: "@/", wild: true, pre: "", post: "" }];
-try {
-  // Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
-  const ts = JSON.parse(fs.readFileSync(path.join(repo, "tsconfig.json"), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
-  const base = ts.compilerOptions?.baseUrl || ".";
-  for (const [k, v] of Object.entries(ts.compilerOptions?.paths || {})) {
-    const target = path.posix.join(base, String(v[0])).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
-    aliases.push({ key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) });
+// Comments are stripped outside strings only: path keys such as "@app/*" hold "/*".
+const readJsonc = (rel) => JSON.parse(fs.readFileSync(path.join(repo, rel), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1"));
+// As tsc reads them: baseUrl is relative to the config that sets it, paths to baseUrl or else to the config that sets them.
+function tsOptions(rel, seen = new Set()) {
+  if (seen.has(rel)) return null;
+  seen.add(rel);
+  let ts;
+  try { ts = readJsonc(rel); } catch { return null; }
+  const dir = path.posix.dirname(rel), o = {}, c = ts.compilerOptions || {};
+  for (const e of [].concat(ts.extends || [])) if (String(e).startsWith(".")) Object.assign(o, tsOptions(path.posix.join(dir, /\.json$/.test(e) ? e : e + ".json"), seen));
+  if (c.baseUrl !== undefined) o.baseUrl = path.posix.join(dir, c.baseUrl);
+  if (c.paths) Object.assign(o, { paths: c.paths, pathsDir: dir });
+  return o;
+}
+const DEFAULT_ALIAS = { key: "@/", wild: true, pre: "", post: "" };
+const tsconfigs = new Map(); // folder -> { aliases, baseUrl } of its nearest tsconfig.json
+function tsconfigFor(dir) {
+  if (tsconfigs.has(dir)) return tsconfigs.get(dir);
+  const o = tsOptions(path.posix.join(dir, "tsconfig.json"));
+  let cfg;
+  if (!o) cfg = dir === "." ? { aliases: [DEFAULT_ALIAS], baseUrl: null } : tsconfigFor(path.posix.dirname(dir));
+  else {
+    const aliases = Object.entries(o.paths || {}).flatMap(([k, v]) => [].concat(v).map((t) => {
+      const target = path.posix.join(o.baseUrl ?? o.pathsDir, String(t)).replace(/^\.\//, "").replace(/^\.$/, ""), star = target.indexOf("*");
+      return { key: k.replace(/\*$/, ""), wild: k.endsWith("*"), pre: star < 0 ? target : target.slice(0, star), post: star < 0 ? "" : target.slice(star + 1) };
+    }));
+    aliases.sort((a, b) => b.key.length - a.key.length);
+    // The default goes last: ahead of the tsconfig's own "@/*" it sent every "@/x" to the repo root.
+    cfg = { aliases: [...aliases, DEFAULT_ALIAS], baseUrl: o.baseUrl ?? null };
   }
-  aliases.sort((a, b) => b.key.length - a.key.length);
-} catch {}
+  tsconfigs.set(dir, cfg);
+  return cfg;
+}
 // Salesforce DX: each package directory in sfdx-project.json is one Apex namespace (force-app, 2gp-packages/<name>, …).
 let sfdxDirs = [];
 try {
@@ -102,14 +127,53 @@ function jsImports(f, text) {
   for (const s of specs) {
     const sf = lwcImport(f, s);
     if (sf) { local.push(sf); continue; }
-    let base = null;
-    if (s.startsWith(".")) base = path.posix.normalize(path.posix.join(path.posix.dirname(f), s));
-    else for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) { base = path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre); break; }
-    if (base === null) { external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]); continue; }
-    const hit = ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x));
-    if (hit) local.push(hit);
+    const hit = jsTarget(f, s);
+    if (hit === null) external.push(s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0]);
+    else if (hit) local.push(hit);
   }
   return { local, external };
+}
+// TypeScript ESM imports name the compiled file: "./util.js" for util.ts.
+const TS_OF = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+const fileAt = (base) => ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js"].map((x) => base + x).find((x) => fileSet.has(x))
+  ?? (TS_OF[path.posix.extname(base)] || []).map((x) => base.replace(/\.\w+$/, x)).find((x) => fileSet.has(x));
+// The file an import names; "" when it is the repo's own but names no scanned file (a stylesheet, say); null for a package.
+function jsTarget(f, s) {
+  const dir = path.posix.dirname(f);
+  if (s.startsWith(".")) return fileAt(path.posix.normalize(path.posix.join(dir, s))) ?? "";
+  const { aliases, baseUrl } = tsconfigFor(dir);
+  let ours = false;
+  for (const a of aliases) if (a.wild ? s.startsWith(a.key) : s === a.key) {
+    const hit = fileAt(path.posix.normalize(a.wild ? a.pre + s.slice(a.key.length) + a.post : a.pre));
+    if (hit) return hit;
+    ours = true;
+  }
+  if (baseUrl !== null) { const hit = fileAt(path.posix.normalize(path.posix.join(baseUrl, s))); if (hit) return hit; }
+  return packageTarget(s) ?? (ours ? "" : null);
+}
+// Workspace packages: an import by the name in one of the repo's package.json files goes to that package's source.
+const workspace = new Map();
+for (const rel of packageJsons) try { const p = readJsonc(rel); if (typeof p.name === "string" && !workspace.has(p.name)) workspace.set(p.name, { dir: path.posix.dirname(rel), p }); } catch {}
+const pickExport = (t) => (typeof t === "string" ? t : Array.isArray(t) ? t.map(pickExport).find(Boolean) : t && typeof t === "object" ? pickExport(t.source ?? t.types ?? t.import ?? t.default ?? t.require) : undefined);
+function exportOf(exp, key) { // through conditions ("types", "import", …) and "./*" patterns
+  if (!exp || typeof exp !== "object" || Array.isArray(exp) || !Object.keys(exp).some((k) => k.startsWith("."))) return key === "." ? pickExport(exp) : undefined;
+  if (key in exp) return pickExport(exp[key]);
+  for (const [k, v] of Object.entries(exp)) {
+    const [pre, post] = k.split("*");
+    if (post !== undefined && key.startsWith(pre) && key.endsWith(post) && key.length >= pre.length + post.length) return pickExport(v)?.replace("*", key.slice(pre.length, key.length - post.length));
+  }
+}
+function packageTarget(s) {
+  const name = s.startsWith("@") ? s.split("/").slice(0, 2).join("/") : s.split("/")[0], pkg = workspace.get(name);
+  if (!pkg) return null;
+  const sub = s.slice(name.length + 1), { p, dir } = pkg;
+  // Entries usually name build output (dist/x.js, dist/x.d.ts), which isn't scanned: look under src/ too.
+  for (const e of [exportOf(p.exports, sub ? "./" + sub : "."), ...(sub ? [] : [p.source, p.types, p.typings, p.module, p.main])]) if (typeof e === "string") {
+    const t = e.replace(/^\.\//, "").replace(/\.d\.[mc]?ts$/, "");
+    const hit = fileAt(path.posix.join(dir, t)) ?? fileAt(path.posix.join(dir, t.replace(/^(dist|build|lib|out)\//, "src/")));
+    if (hit) return hit;
+  }
+  return fileAt(path.posix.join(dir, "src", sub || "index")) ?? fileAt(path.posix.join(dir, sub || "index")) ?? "";
 }
 // Java/Kotlin: package + class name index; explicit imports, wildcard imports, and same-package references.
 // Apex has no package or import lines: its package is the SFDX root, names are case-insensitive, and triggers
@@ -140,22 +204,24 @@ function jvmImports(f, text) {
   for (const p of scan) for (const { f: g, cls } of byPkg.get(p) || []) if (g !== f && words.has(cls)) local.add(g);
   return { local: [...local], external };
 }
-// Python: module index from file paths (with or without a leading src/), absolute and relative imports.
+// Python: module index from file paths (with or without the src/ folder above a package), absolute and relative imports.
 const pyMods = new Map();
 for (const f of files) if (langOf(f) === "py") {
   const mod = f.replace(/\.py$/, "").replace(/\/__init__$/, "").split("/").join(".");
   pyMods.set(mod, f);
-  const m = mod.match(/^(?:src|lib|app)\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
+  // A project in a subfolder (services/api/src/api/...) imports its package from below src/ too.
+  const m = mod.match(/^(?:src|lib|app)\.(.+)$/) || mod.match(/\.src\.(.+)$/); if (m && !pyMods.has(m[1])) pyMods.set(m[1], f);
 }
 function pyImports(f, text) {
   const local = new Set(), external = [];
   const here_ = f.replace(/\.py$/, "").split("/").slice(0, -1);
   const find = (mod) => { let parts = mod.split("."); while (parts.length) { const hit = pyMods.get(parts.join(".")); if (hit) return hit; parts = parts.slice(0, -1); } return null; };
   const abs = (dots, mod) => (dots ? [...here_.slice(0, here_.length - (dots - 1)), ...(mod ? mod.split(".") : [])].join(".") : mod);
-  for (const m of text.matchAll(/^\s*from\s+(\.*)([\w.]*)\s+import\s+\(?([\w\s,*]+)\)?/gm)) {
+  // Names end at the line end unless parenthesized: letting them cross lines swallowed the next import line.
+  for (const m of text.matchAll(/^\s*from\s+(\.*)([\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w \t,*]+))/gm)) {
     const base = abs(m[1].length, m[2]);
     let any = false;
-    for (const name of m[3].split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => x && x !== "*")) { const hit = pyMods.get(base ? `${base}.${name}` : name); if (hit) { local.add(hit); any = true; } }
+    for (const name of (m[3] ?? m[4]).replace(/#.*/g, "").split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => x && x !== "*")) { const hit = pyMods.get(base ? `${base}.${name}` : name); if (hit) { local.add(hit); any = true; } }
     if (!any) { const hit = find(base); if (hit) local.add(hit); else if (!m[1]) external.push(m[2].split(".")[0]); }
   }
   for (const m of text.matchAll(/^\s*import\s+([\w., ]+)$/gm)) for (const mod of m[1].split(",").map((x) => x.trim().split(/\s+/)[0])) {
@@ -254,7 +320,74 @@ function rsImports(f, text) {
   }
   return { local: [...local], external: [...external] };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, rs: rsImports };
+// C/C++: #include, resolved the way the compiler does. A quoted include looks next to the including file
+// first, then the include roots; an angle include only looks at the roots. "include" and "src" cover the usual
+// layout (<project/thing.h> living in include/project/thing.h); override with "includeRoots" in the model.
+const cppRoots = (model.includeRoots || ["", "include", "src"]).map((r) => r.replace(/\/+$/, ""));
+function cppImports(f, text) {
+  const local = new Set(), external = [];
+  for (const m of text.matchAll(/^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)/gm)) {
+    const spec = m[1] ?? m[2];
+    const bases = m[1] ? [path.posix.join(path.posix.dirname(f), spec)] : [];
+    for (const r of cppRoots) bases.push(r ? `${r}/${spec}` : spec);
+    const hit = bases.map((b) => path.posix.normalize(b)).find((b) => fileSet.has(b));
+    if (hit) { if (hit !== f) local.add(hit); } else external.push(spec.split("/")[0]);
+  }
+  return { local: [...local], external };
+}
+// Go: a package is a folder, and go.mod gives the module path, so an import path names a folder in the repo.
+// A file links to the files of an imported package that declare the names it uses (alias.Name), and to the files of
+// its own package whose top-level names it uses. Methods aren't indexed: they're reached through values, not names.
+const goFiles = files.filter((f) => langOf(f) === "go");
+const goMods = []; // { mod, dir }
+if (goFiles.length) (function walk(dir) {
+  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.isDirectory()) walk(rel);
+    else if (e.name === "go.mod") { const m = fs.readFileSync(path.join(repo, rel), "utf8").match(/^module\s+"?([^\s"]+)"?/m); if (m) goMods.push({ mod: m[1], dir }); }
+  }
+})("");
+const goCode = (text) => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*'/g, " ");
+function goNames(code) { // top-level funcs, types, vars and consts, including those in ( … ) blocks
+  const names = new Set(), add = (list) => list.split(",").map((x) => x.trim()).forEach((x) => x && x !== "_" && names.add(x));
+  for (const m of code.matchAll(/^func\s+(\w+)/gm)) if (m[1] !== "init" && m[1] !== "main") names.add(m[1]);
+  for (const m of code.matchAll(/^(?:type|var|const)\s+(\w+(?:\s*,\s*\w+)*)/gm)) add(m[1]);
+  for (const m of code.matchAll(/^(?:type|var|const)\s*\(([\s\S]*?)^\)/gm)) for (const l of m[1].matchAll(/^\t(\w+(?:\s*,\s*\w+)*)/gm)) add(l[1]);
+  return names;
+}
+const goPkgs = new Map(); // folder -> [{ f, dir, pkg, names, init }]
+for (const f of goFiles) {
+  const code = goCode(src.get(f)), dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+  const info = { f, dir, pkg: (code.match(/^package\s+(\w+)/m) || [])[1] || "", names: goNames(code), init: /^func\s+init\s*\(/m.test(code) };
+  (goPkgs.get(dir) || goPkgs.set(dir, []).get(dir)).push(info);
+}
+const goDirOf = (imp) => { // the repo folder an import path names, by the longest matching module path
+  let best = null;
+  for (const m of goMods) if ((imp === m.mod || imp.startsWith(m.mod + "/")) && (!best || m.mod.length > best.mod.length)) best = m;
+  return best ? [best.dir, imp.slice(best.mod.length + 1)].filter(Boolean).join("/") : null;
+};
+function goImports(f, text) {
+  // from the text given, not the index: history scans old versions of files, some no longer in the tree
+  const code = goCode(text), me = { dir: f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", pkg: (code.match(/^package\s+(\w+)/m) || [])[1] || "" };
+  const local = new Set(), external = [], specs = [];
+  const head = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  for (const m of head.matchAll(/^import\s*\(([^)]*)\)/gm)) for (const s of m[1].matchAll(/^\s*([\w.]+\s+)?"([^"]+)"/gm)) specs.push([s[1]?.trim(), s[2]]);
+  for (const m of head.matchAll(/^import\s+([\w.]+\s+)?"([^"]+)"/gm)) specs.push([m[1]?.trim(), m[2]]);
+  const words = new Set(code.match(/\w+/g)), sel = new Map();
+  for (const m of code.matchAll(/\b(\w+)\.(\w+)/g)) (sel.get(m[1]) || sel.set(m[1], new Set()).get(m[1])).add(m[2]);
+  for (const [alias, imp] of specs) {
+    const dir = goDirOf(imp), pkg = dir === null ? [] : (goPkgs.get(dir) || []).filter((x) => !x.f.endsWith("_test.go"));
+    if (!pkg.length) { if (dir === null) external.push(imp); continue; }
+    const used = alias === "." ? words : sel.get(alias || pkg[0].pkg) || new Set();
+    let hit = alias === "_" ? pkg.filter((x) => x.init) : pkg.filter((x) => [...x.names].some((n) => used.has(n)));
+    if (!hit.length) hit = pkg; // the import is real even when no name is matched
+    for (const x of hit) local.add(x.f);
+  }
+  for (const x of goPkgs.get(me.dir) || []) if (x.f !== f && x.pkg === me.pkg && [...x.names].some((n) => words.has(n))) local.add(x.f);
+  return { local: [...local].filter((x) => x !== f), external };
+}
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports, rs: rsImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -355,18 +488,49 @@ const bySym = new Map([...tables.values()].filter((t) => t.sym).map((t) => [t.sy
 for (const t of tables.values()) t.refs = [...new Set(t.refs.map((r) => (tables.has(r) ? r : bySym.get(r))).filter((r) => r && r !== t.name))];
 
 // 4. A file's own summary: its opening comment or docstring, first sentence.
+// Legal banners are skipped whatever their first word ("ACME CONFIDENTIAL … Copyright (c) …"), but a summary that just
+// mentions licences ("Checks license keys") is kept. "summaryIgnore" (a regex, case-insensitive) drops the rest.
+const COMMENT = /^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/;
+const BANNER = /^(copyright|licen[cs]e|spdx)|copyright\s*(\(c\)|©|\d{4})|©|all rights reserved|confidential|proprietary|licensed under|spdx-license|permission is hereby granted|this file is part of/i;
+// Comments for tools, not people: lint and type-check switches, editor modelines, coverage hints.
+const DIRECTIVE = /^(eslint|deno-lint|deno-fmt|tslint|jshint|jslint|biome-ignore|prettier-ignore|istanbul|c8|@ts-|ts-(no)?check|global |noinspection|pylint|mypy|type:|noqa|flake8|pragma|fmt:|-\*-|vim?:|@flow|@jsx|@refresh|@vitest-environment|@jest-environment)/; // lowercase, as tools write them: "Global …" is prose
+const DOC_TAG = /^@(description|file|fileoverview|overview)\b:?\s*/i;
+let summaryIgnore = null;
+try { if (model.summaryIgnore) summaryIgnore = new RegExp(model.summaryIgnore, "i"); }
+catch (e) { console.error(`summaryIgnore isn't a valid regex: ${e.message}`); process.exit(1); }
 function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
   else if (langOf(f) === "rs") body = body.replace(/^\s*#!?\[[^\n]*\]\s*$/gm, "").replace(/^\s*(pub\s+)?(use|mod|extern\s+crate)\s[^;{]*;\s*$/gm, "");
+  else if (langOf(f) === "go") body = body.replace(/^\/\/(go:build|\s*\+build|\s*Code generated)[^\n]*$/gm, "").replace(/^import\s*\([^)]*\)/m, "").replace(/^\s*(package|import)\s[^\n]*$/gm, "");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
-  body = body.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
+  // The run of comments at the top (annotations between them allowed), up to the first code.
+  const blocks = [];
+  for (let rest = body; blocks.length < 6; ) {
+    rest = rest.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
+    const m = rest.match(COMMENT);
+    if (!m) break;
+    blocks.push((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+!?|\*|#+)\s?/, "")));
+    rest = rest.slice(m[0].length);
+  }
+  const flat = (ls) => ls.filter((l) => !/^[-=*#/_~+ ]+$/.test(l)).join(" ").replace(/\s+/g, " ").trim(); // no ----- rules
+  const first = (t) => { const dot = t.search(/[.!?](\s|$)/); return dot > 15 ? t.slice(0, dot + 1) : t; };
+  // Judged on the sentence that would show: a real summary may credit someone's MIT code further down.
+  // Banners say so up front; a description that credits ported code mid-sentence keeps its place.
+  const skip = (t) => BANNER.test(first(t).slice(0, 60)) || DIRECTIVE.test(t) || summaryIgnore?.test(first(t));
   let s = "";
-  const m = body.match(/^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/);
-  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+!?|\*|#+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
-  if (/^(copyright|license|spdx)/i.test(s)) s = "";
-  const dot = s.search(/[.!?](\s|$)/);
-  if (dot > 15) s = s.slice(0, dot + 1);
+  // A doc tag says what the file is for: @description (ApexDoc, JSDoc), @file / @fileoverview / @overview.
+  for (const ls of blocks) {
+    const i = ls.findIndex((l) => DOC_TAG.test(l));
+    if (i < 0) continue;
+    const end = ls.findIndex((l, j) => j > i && l.startsWith("@"));
+    const t = flat([ls[i].replace(DOC_TAG, ""), ...ls.slice(i + 1, end < 0 ? undefined : end)]);
+    if (t && !skip(t)) { s = t; break; }
+  }
+  // Otherwise the first comment that isn't a legal banner or ignored.
+  // Past the first comment, a label ("Validation Rules", "IsLabel") isn't a summary: ask for three words.
+  if (!s) for (const [i, ls] of blocks.entries()) { const t = flat(ls.filter((l) => !l.startsWith("@"))); if (t && !skip(t) && (i === 0 || t.split(" ").length >= 3)) { s = t; break; } }
+  s = first(s);
   if (s.length > 120) s = s.slice(0, 117).replace(/\s\S*$/, "") + "…";
   if (!s && model.framework === "next" && f.startsWith("app/")) {
     const route = "/" + f.slice(4).replace(/(^|\/)(page|route|layout)\.tsx?$/, "").replace(/\.(tsx?|mts)$/, "");
@@ -445,7 +609,7 @@ const noteFor = (f) => { for (const [k, v] of Object.entries(model.notes || {}))
 // (src/main/java) never count, generic names (index, page, route, __init__) keep their folder, and a prefix every top-level module shares
 // ("OrderService-") is dropped. The full path stays in the tooltip.
 const JVM_LAYOUT = /(^|\/)src\/(main|test)\/(java|kotlin|scala|groovy|resources)(?=\/)/;
-const GENERIC = /^(index|page|layout|route|loading|error|template|default|not-found|mod|main|__init__|__main__|package-info|\+page|\+layout|\+server)$/i;
+const GENERIC = /^(index|page|layout|route|loading|error|template|default|not-found|mod|main|doc|__init__|__main__|package-info|\+page|\+layout|\+server)$/i;
 const tops = [...new Set([...owner.keys()].filter((f) => f.includes("/")).map((f) => f.split("/")[0]))];
 let modPre = tops.length > 1 ? tops.reduce((a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, i); }) : "";
 modPre = modPre.slice(0, Math.max(modPre.search(/[-_.][^-_.]*$/) + 1, 0)); // cut back to a separator
@@ -630,7 +794,11 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
     }
     diffs[c.h] = per;
   }
-  history = { repoPath: repo, diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
+  // The diff card's editor link: "editorUrl" in the model, {path} = absolute file path, {line} = first changed line.
+  // "" (or false) hides the button. The absolute repo path goes in the page only when the template uses it.
+  // --share builds the copy that gets published: no editor link, so no local path in it.
+  const editorUrl = args.includes("--share") || model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
+  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
 }
 
 // 6c. Source for "Ask Claude": a side file the page loads on the first question, then sends only the code under the
@@ -655,6 +823,8 @@ const DECL = {
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
   py: /^\s*(async\s+)?(def|class)\s+\w+|^[A-Z_][A-Z0-9_]*\s*=/,
   rs: /^\s*(pub(\([\w:\s]+\))?\s+)?((async|const|unsafe)\s+)*(fn|struct|enum|trait|impl|mod|type|static|const|macro_rules!)\b/,
+  cpp: /^\s*(#\s*define\s+\w+|(template\s*<.*>\s*)?(class|struct|union|namespace|enum(\s+class)?|using)\s+\w+|[\w~][\w:*&<>, ]*\([^)]*\)\s*(const\s*)?[{;:])/,
+  go: /^(func|type|var|const)\b/,
 };
 function outline(f, text) {
   const re = DECL[langOf(f)] || DECL.js;
@@ -686,6 +856,13 @@ const data = {
 const tpl = fs.readFileSync(path.join(here, "viewer.html"), "utf8");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, tpl.replace("/*__TITLE__*/", () => `${model.name} atlas`).replace("/*__DATA__*/null", () => JSON.stringify(data).replace(/</g, "\\u003c")));
+// Opt this clone in to the turn hook. The marker lives in .git, which a clone never copies, so a repo that ships its
+// own .atlas/model.json isn't recorded or rebuilt until someone here builds it on purpose. The hook's rebuilds set
+// ATLAS_HOOK and don't count.
+if (!process.env.ATLAS_HOOK) {
+  const mark = git(["rev-parse", "--git-path", "atlas/enabled"])?.toString().trim();
+  if (mark) try { const f = path.resolve(repo, mark); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, path.resolve(modelPath) + "\n"); } catch {}
+}
 if (history?.diffs) fs.writeFileSync(path.join(path.dirname(out), "diffs.json"), JSON.stringify(diffs, (k, v) => (typeof v === "string" ? redact(v) : v)));
 if (source) fs.writeFileSync(path.join(path.dirname(out), "source.json"), JSON.stringify(source.files));
 else fs.rmSync(path.join(path.dirname(out), "source.json"), { force: true });
