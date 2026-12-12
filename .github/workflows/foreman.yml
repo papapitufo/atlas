@@ -36,8 +36,8 @@ permissions:
 
 jobs:
   foreman:
-    # Pinned to one commit (foreman v1.1.0): a change to foreman's main can't run here with this repo's token.
-    uses: papapitufo/foreman/.github/workflows/pipeline.yml@281b3778f9c1a7cca8831d3b653c0a8504e7581d # v1.1.0
+    # Pinned to one commit (foreman v1.2.0): a change to foreman's main can't run here with this repo's token.
+    uses: papapitufo/foreman/.github/workflows/pipeline.yml@6fa610686e244cbde0171e365a1659f745bdafc8 # v1.2.0
     with:
       stage: ${{ inputs.stage || '' }}
       number: ${{ inputs.number || '' }}
