@@ -17,6 +17,7 @@ Hover for one line about any box. Drag boxes wherever you like; Atlas remembers 
 
 **See the database.** The datastore holds the real tables: columns, primary and foreign keys, and arrows from
 the code that uses each table. Reads Drizzle, JPA `@Entity`, SQL `CREATE TABLE` and Prisma.
+Rust code links to its tables through SeaORM `table_name` and SQL in strings.
 
 ![Database box with tables and foreign keys](docs/tables.png)
 
@@ -56,7 +57,7 @@ the diffs and your prompts on the Claude row, but never your local folder path. 
 /plugin install atlas@atlas
 ```
 
-Then run `/atlas` in any repo (JS/TS, Java/Kotlin, Python, C/C++, Go, Salesforce Apex and LWC). Run it again later to refresh the map and history.
+Then run `/atlas` in any repo (JS/TS, Java/Kotlin, Python, C/C++, Go, Rust, Salesforce Apex and LWC). Run it again later to refresh the map and history.
 
 Installing the plugin also turns on the Claude row. Start a new session afterwards, because hooks load when a
 session starts. From then on, each turn that changes code in a repo with an atlas (`.atlas/model.json`) is

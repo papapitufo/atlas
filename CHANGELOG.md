@@ -5,6 +5,10 @@ update, so raise it with every release (see "Releasing" in the README).
 
 ## Unreleased
 
+- **Rust** (#17, by zdcthomas). `.rs` files get arrows from real `use` trees and `crate::` / `super::` / `self::` paths, with one module
+  index per Cargo package, across workspace crates and through `pub use x::*`. Outside crates match `detect.packages`
+  by the name the code uses (`aws_sdk_s3`). SeaORM entities and SQL in strings link Rust code to tables. Opening
+  `//!` comments become file summaries.
 - **Better file summaries** (#3). Legal banners are skipped whatever their first word (`ACME CONFIDENTIAL … Copyright
   (c) …`), and so are tool directives (`eslint-disable`, `deno-lint-ignore-file`) and `=====` rules. An `@description`,
   `@file` or `@fileoverview` tag wins over the plain comment. `"summaryIgnore"` in the model drops anything
