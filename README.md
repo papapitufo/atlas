@@ -97,8 +97,28 @@ can paste into Pi. The extension runs the hook with Pi's own Node; set `ATLAS_NO
 link `skills/atlas` into `~/.agents/skills`, or the skill loads twice.
 
 **What gets stored.** Snapshots are git trees under `refs/atlas/turns/`, and the log is `.git/atlas/turns.jsonl`.
-Neither is pushed, and your branch, staged files and stash are never touched. To clear them:
-`rm -r .git/atlas && git for-each-ref --format='%(refname)' refs/atlas | xargs -n1 git update-ref -d`.
+Neither is pushed, and your branch, staged files and stash are never touched. Running `/atlas` also leaves
+`.git/atlas/enabled`, which turns recording on for that clone. To stop recording in one repo, delete that file. To clear
+everything: `rm -r .git/atlas && git for-each-ref --format='%(refname)' refs/atlas | xargs -n1 git update-ref -d`.
+
+## Privacy and safety
+
+**What runs on your machine.** The plugin's hooks run on every prompt in every Claude Code session, because that's how
+plugin hooks work. Outside a repo with an atlas, they check for `.atlas/model.json` and stop. They read nothing and
+send nothing. In a repo where you ran `/atlas`, they snapshot the working tree with git and rebuild the local page.
+A repo you cloned that ships its own `.atlas/model.json` is left alone until you run `/atlas` in it yourself, because
+the opt-in marker lives in `.git`, which a clone never copies. Neither the hooks nor the builder run code from the repo;
+they call `git` without a shell and read files as text.
+
+**What leaves your machine.** Only what `/atlas` publishes, as a private Claude artifact that only you can open until
+you share it:
+the map, the code *Ask Claude* reads (secret-looking values masked), the diffs, and your prompts on the Claude row. Never
+your local folder path. Leave out the code with `--no-source` or `"source": false`, the diffs with `--no-diffs`, and the
+history with `--no-history`. To publish nothing at all, use `/atlas local` or `"publish": false`.
+
+**Reporting a security problem.** Please don't open a public issue. Use
+[Report a vulnerability](https://github.com/papapitufo/atlas/security/advisories/new) on the Security tab instead.
+
 
 ## How it works
 
@@ -139,13 +159,17 @@ claude plugin update atlas@atlas
 
 Then start a new session. See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
+**Updating from before 0.5.0:** run `/atlas` once in each repo that has an atlas. Until you do, its Claude row stops
+recording, because the hook now only acts where `/atlas` has run in that clone.
+
 In Pi: `pi update --extensions` (a local path install picks up changes on `/reload`).
 
 ## Releasing
 
 1. Raise `version` in `.claude-plugin/plugin.json` (and the same `version` in `package.json`, for Pi). Without this, people who already installed Atlas won't get the changes.
 2. Add an entry to `CHANGELOG.md`.
-3. Commit, then tag and push: `git tag v0.3.0 && git push origin main v0.3.0`.
+3. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+4. Create the GitHub release from the changelog entry: `gh release create vX.Y.Z --title "Atlas X.Y.Z" --notes-file <entry>`.
 
 ## License
 
