@@ -397,18 +397,48 @@ const bySym = new Map([...tables.values()].filter((t) => t.sym).map((t) => [t.sy
 for (const t of tables.values()) t.refs = [...new Set(t.refs.map((r) => (tables.has(r) ? r : bySym.get(r))).filter((r) => r && r !== t.name))];
 
 // 4. A file's own summary: its opening comment or docstring, first sentence.
+// Legal banners are skipped whatever their first word ("ACME CONFIDENTIAL … Copyright (c) …"), but a summary that just
+// mentions licences ("Checks license keys") is kept. "summaryIgnore" (a regex, case-insensitive) drops the rest.
+const COMMENT = /^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/;
+const BANNER = /^(copyright|licen[cs]e|spdx)|copyright\s*(\(c\)|©|\d{4})|©|all rights reserved|confidential|proprietary|licensed under|spdx-license|permission is hereby granted|this file is part of/i;
+// Comments for tools, not people: lint and type-check switches, editor modelines, coverage hints.
+const DIRECTIVE = /^(eslint|deno-lint|deno-fmt|tslint|jshint|jslint|biome-ignore|prettier-ignore|istanbul|c8|@ts-|ts-(no)?check|global |noinspection|pylint|mypy|type:|noqa|flake8|pragma|fmt:|-\*-|vim?:|@flow|@jsx|@refresh|@vitest-environment|@jest-environment)/; // lowercase, as tools write them: "Global …" is prose
+const DOC_TAG = /^@(description|file|fileoverview|overview)\b:?\s*/i;
+let summaryIgnore = null;
+try { if (model.summaryIgnore) summaryIgnore = new RegExp(model.summaryIgnore, "i"); }
+catch (e) { console.error(`summaryIgnore isn't a valid regex: ${e.message}`); process.exit(1); }
 function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
   else if (langOf(f) === "go") body = body.replace(/^\/\/(go:build|\s*\+build|\s*Code generated)[^\n]*$/gm, "").replace(/^import\s*\([^)]*\)/m, "").replace(/^\s*(package|import)\s[^\n]*$/gm, "");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
-  body = body.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
+  // The run of comments at the top (annotations between them allowed), up to the first code.
+  const blocks = [];
+  for (let rest = body; blocks.length < 6; ) {
+    rest = rest.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
+    const m = rest.match(COMMENT);
+    if (!m) break;
+    blocks.push((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+|\*|#+)\s?/, "")));
+    rest = rest.slice(m[0].length);
+  }
+  const flat = (ls) => ls.filter((l) => !/^[-=*#/_~+ ]+$/.test(l)).join(" ").replace(/\s+/g, " ").trim(); // no ----- rules
+  const first = (t) => { const dot = t.search(/[.!?](\s|$)/); return dot > 15 ? t.slice(0, dot + 1) : t; };
+  // Judged on the sentence that would show: a real summary may credit someone's MIT code further down.
+  // Banners say so up front; a description that credits ported code mid-sentence keeps its place.
+  const skip = (t) => BANNER.test(first(t).slice(0, 60)) || DIRECTIVE.test(t) || summaryIgnore?.test(first(t));
   let s = "";
-  const m = body.match(/^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/);
-  if (m) s = (m[1] || m[2] || m[3] || m[4] || m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+|\*|#+)\s?/, "")).filter((l) => !l.startsWith("@")).join(" ").replace(/\s+/g, " ").trim();
-  if (/^(copyright|license|spdx)/i.test(s)) s = "";
-  const dot = s.search(/[.!?](\s|$)/);
-  if (dot > 15) s = s.slice(0, dot + 1);
+  // A doc tag says what the file is for: @description (ApexDoc, JSDoc), @file / @fileoverview / @overview.
+  for (const ls of blocks) {
+    const i = ls.findIndex((l) => DOC_TAG.test(l));
+    if (i < 0) continue;
+    const end = ls.findIndex((l, j) => j > i && l.startsWith("@"));
+    const t = flat([ls[i].replace(DOC_TAG, ""), ...ls.slice(i + 1, end < 0 ? undefined : end)]);
+    if (t && !skip(t)) { s = t; break; }
+  }
+  // Otherwise the first comment that isn't a legal banner or ignored.
+  // Past the first comment, a label ("Validation Rules", "IsLabel") isn't a summary: ask for three words.
+  if (!s) for (const [i, ls] of blocks.entries()) { const t = flat(ls.filter((l) => !l.startsWith("@"))); if (t && !skip(t) && (i === 0 || t.split(" ").length >= 3)) { s = t; break; } }
+  s = first(s);
   if (s.length > 120) s = s.slice(0, 117).replace(/\s\S*$/, "") + "…";
   if (!s && model.framework === "next" && f.startsWith("app/")) {
     const route = "/" + f.slice(4).replace(/(^|\/)(page|route|layout)\.tsx?$/, "").replace(/\.(tsx?|mts)$/, "");
