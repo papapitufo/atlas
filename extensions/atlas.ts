@@ -49,7 +49,7 @@ export default function (pi: ExtensionAPI) {
     const prompt = typed ?? event.prompt ?? "";
     typed = undefined;
     if (event.messageType !== "user" || !hasAtlas(ctx.cwd)) return;
-    await run("start", { cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId(), prompt });
+    await run("start", { cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId(), prompt, agent: "Pi" });
     open = true;
   });
 

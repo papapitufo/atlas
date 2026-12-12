@@ -1,3 +1,6 @@
 out/
 node_modules/
 .DS_Store
+# Atlas's map of itself: the model is kept, the built page and its data are not.
+.atlas/*
+!.atlas/model.json

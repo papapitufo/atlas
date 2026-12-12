@@ -45,7 +45,9 @@ function main() {
   if (ev === "start") {
     const a = snapshot(); if (!a) return;
     const prompt = String(j.prompt || "").replace(/\s+/g, " ").trim().slice(0, 500);
-    fs.writeFileSync(stateF, JSON.stringify({ a, prompt, started: new Date().toISOString(), head: head() }));
+    // Who made the turn: Claude Code sends no name; other hosts (the Pi extension) pass "agent".
+    const agent = String(j.agent || "").replace(/[^\w .-]/g, "").trim().slice(0, 24) || undefined;
+    fs.writeFileSync(stateF, JSON.stringify({ a, prompt, agent, started: new Date().toISOString(), head: head() }));
     return;
   }
   if (ev !== "stop") return;
@@ -57,7 +59,7 @@ function main() {
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     git(["update-ref", `refs/atlas/turns/${id}/a`, st.a]);
     git(["update-ref", `refs/atlas/turns/${id}/b`, b]);
-    fs.appendFileSync(path.join(dir, "turns.jsonl"), JSON.stringify({ id, session: sid, t: new Date().toISOString(), started: st.started, prompt: st.prompt, a: st.a, b }) + "\n");
+    fs.appendFileSync(path.join(dir, "turns.jsonl"), JSON.stringify({ id, session: sid, t: new Date().toISOString(), started: st.started, prompt: st.prompt, ...(st.agent ? { agent: st.agent } : {}), a: st.a, b }) + "\n");
   }
   if (changed || h !== st.head) {
     const build = path.join(path.dirname(fileURLToPath(import.meta.url)), "build.mjs");

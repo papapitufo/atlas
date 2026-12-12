@@ -65,6 +65,7 @@ test("a turn that edits a file is recorded under refs/atlas, labelled with the t
   assert.equal(rest.length, 0);
   assert.equal(t.prompt, "/skill:atlas refresh");
   assert.equal(t.session, "s1");
+  assert.equal(t.agent, "Pi"); // the page names the turns row after it
   assert.notEqual(t.a, t.b);
   assert.equal(git(dir, "rev-parse", `refs/atlas/turns/${t.id}/b`), t.b);
   assert.match(git(dir, "diff", "--stat", t.a, t.b), /a\.js/);
