@@ -3,6 +3,13 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
+## Unreleased
+
+- **Better file summaries** (#3). Legal banners are skipped whatever their first word (`ACME CONFIDENTIAL … Copyright
+  (c) …`), and so are tool directives (`eslint-disable`, `deno-lint-ignore-file`) and `=====` rules. An `@description`,
+  `@file` or `@fileoverview` tag wins over the plain comment. `"summaryIgnore"` in the model drops anything
+  project-specific. A description that credits ported code mid-sentence is kept.
+
 ## 0.5.0 - 2026-12-11
 
 - **Turns are recorded only where you ran `/atlas`.** The hook used to act in any repo with `.atlas/model.json`,
