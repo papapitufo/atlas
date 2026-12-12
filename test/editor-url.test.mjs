@@ -53,3 +53,18 @@ test("a custom editor template is passed through", (t) => {
   assert.equal(data.history.editorUrl, "idea://open?file={path}&line={line}");
   assert.ok([repo, fs.realpathSync(repo)].includes(data.history.repoPath));
 });
+
+test("--share leaves the local path out even with the default editor link", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "atlas-share-"));
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
+  git("init", "-q"); git("config", "user.name", "t"); git("config", "user.email", "t@example.invalid");
+  fs.writeFileSync(path.join(repo, "main.js"), "export const v = 1;\n"); git("add", "main.js"); git("commit", "-qm", "one");
+  fs.mkdirSync(path.join(repo, ".atlas"));
+  const modelPath = path.join(repo, ".atlas", "model.json"), out = path.join(repo, ".atlas", "share", "atlas.html");
+  fs.writeFileSync(modelPath, JSON.stringify({ name: "S", root: { id: "w", name: "W", children: [{ id: "g", name: "G", paths: ["**"] }] } }));
+  execFileSync(process.execPath, [build, modelPath, "--share", "--out", out], { stdio: "pipe" });
+  const html = fs.readFileSync(out, "utf8");
+  for (const p of [repo, fs.realpathSync(repo)]) assert.ok(!html.includes(p), `page contains ${p}`);
+  assert.equal(JSON.parse(html.match(/const DATA=(.*?)<\/script>/s)[1].trim()).history.editorUrl, "");
+  fs.rmSync(repo, { recursive: true, force: true });
+});

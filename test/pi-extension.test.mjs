@@ -26,6 +26,8 @@ function repo(withAtlas) {
   if (withAtlas) {
     fs.mkdirSync(path.join(dir, ".atlas"));
     fs.writeFileSync(path.join(dir, ".atlas", "model.json"), JSON.stringify({ name: "t", root: { id: "w", kind: "world", name: "t", children: [{ id: "g", name: "Code", paths: ["**"] }] } }));
+    fs.mkdirSync(path.join(dir, ".git", "atlas"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".git", "atlas", "enabled"), ""); // as /atlas leaves it
   }
   return dir;
 }

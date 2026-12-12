@@ -2,7 +2,8 @@
 // Atlas builder: a model (the meaning: boxes, names, which files each group owns) + a scan of the repo (the facts:
 // files, imports, outside services) -> one self-contained HTML page.
 //
-//   node build.mjs <repo>/.atlas/model.json [--out file.html]
+//   node build.mjs <repo>/.atlas/model.json [--out file.html] [--share]
+//   --share: the copy to publish. Leaves out the repo's local path (and with it the editor button).
 //
 // The repo is model.repo (relative to the model file), or the folder above .atlas/. The page goes beside the model.
 import fs from "node:fs";
@@ -669,7 +670,8 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   }
   // The diff card's editor link: "editorUrl" in the model, {path} = absolute file path, {line} = first changed line.
   // "" (or false) hides the button. The absolute repo path goes in the page only when the template uses it.
-  const editorUrl = model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
+  // --share builds the copy that gets published: no editor link, so no local path in it.
+  const editorUrl = args.includes("--share") || model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
   history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
 }
 
@@ -727,6 +729,13 @@ const data = {
 const tpl = fs.readFileSync(path.join(here, "viewer.html"), "utf8");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, tpl.replace("/*__TITLE__*/", () => `${model.name} atlas`).replace("/*__DATA__*/null", () => JSON.stringify(data).replace(/</g, "\\u003c")));
+// Opt this clone in to the turn hook. The marker lives in .git, which a clone never copies, so a repo that ships its
+// own .atlas/model.json isn't recorded or rebuilt until someone here builds it on purpose. The hook's rebuilds set
+// ATLAS_HOOK and don't count.
+if (!process.env.ATLAS_HOOK) {
+  const mark = git(["rev-parse", "--git-path", "atlas/enabled"])?.toString().trim();
+  if (mark) try { const f = path.resolve(repo, mark); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, path.resolve(modelPath) + "\n"); } catch {}
+}
 if (history?.diffs) fs.writeFileSync(path.join(path.dirname(out), "diffs.json"), JSON.stringify(diffs, (k, v) => (typeof v === "string" ? redact(v) : v)));
 if (source) fs.writeFileSync(path.join(path.dirname(out), "source.json"), JSON.stringify(source.files));
 else fs.rmSync(path.join(path.dirname(out), "source.json"), { force: true });

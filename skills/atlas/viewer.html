@@ -209,6 +209,8 @@ const BANDS = 8, bandOf = new Map();
 for (const n of D.nodes) { const c = chains.get(n.id), k = c[Math.min(3, c.length - 1)]; if (!bandOf.has(k)) bandOf.set(k, bandOf.size % BANDS); bandOf.set(n.id, bandOf.get(k)); }
 const zone = (id) => chains.get(id)[Math.min(2, chains.get(id).length - 1)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+// For commands people paste into a terminal: a file name like `x;curl …|sh;.ts` must stay one argument.
+const shq = (s) => (/^[\w@%+=:,.\/^-]+$/.test(String(s)) ? String(s) : "'" + String(s).replace(/'/g, "'\\''") + "'");
 const kilo = (n) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(n));
 
 const wide = new Set(); // tables showing every column
@@ -719,7 +721,7 @@ document.getElementById("diffX").onclick = () => diffBox.classList.remove("on");
 document.getElementById("diffCp").onclick = async () => {
   const p = diffBox.dataset.path, info = chg?.get("f:" + p)?.files.get(p), shas = info?.commits || [];
   const first = byH.get(shas[0]), last = byH.get(shas[shas.length - 1]);
-  const cmd = first?.ra ? `git diff ${first.ra} ${last.rb} -- ${p}` : shas.length > 1 ? `git diff ${first.sh}^ ${last.sh} -- ${p}` : `git show ${first ? first.sh : "HEAD"} -- ${p}`;
+  const cmd = first?.ra ? `git diff ${shq(first.ra)} ${shq(last.rb)} -- ${shq(p)}` : shas.length > 1 ? `git diff ${shq(first.sh + "^")} ${shq(last.sh)} -- ${shq(p)}` : `git show ${shq(first ? first.sh : "HEAD")} -- ${shq(p)}`;
   try { await navigator.clipboard.writeText(cmd); flash("Copied: " + cmd); } catch { flash(cmd); }
 };
 document.getElementById("diffAsk").onclick = () => { const id = "f:" + diffBox.dataset.path; if (sampler && N.has(id)) { openAsk(id); askChange(id); } else flash("Asking Claude isn't available here."); };
@@ -828,7 +830,7 @@ menu.addEventListener("click", async (ev) => {
   if (act === "diff") { showDiff(N.get(id).path); return; }
   if (act === "tour") {
     const cs = picked(), a = cs[0], b = cs[cs.length - 1];
-    const cmd = a.ra ? `/change-tour ${a.ra}..${b.rb}` : cur.a === cur.b ? `/change-tour ${a.sh}` : `/change-tour ${a.sh}^..${b.sh}`;
+    const cmd = a.ra ? `/change-tour ${shq(a.ra + ".." + b.rb)}` : cur.a === cur.b ? `/change-tour ${shq(a.sh)}` : `/change-tour ${shq(a.sh + "^.." + b.sh)}`;
     try { await navigator.clipboard.writeText(cmd); flash("Copied: " + cmd + " (paste it into Claude Code)"); } catch { flash(cmd); }
     return;
   }

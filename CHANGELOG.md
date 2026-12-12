@@ -3,10 +3,18 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
-## Unreleased
+## 0.5.0 - 2026-12-11
 
-- **Editor link** (#16). The diff card's "Open in editor" button follows `"editorUrl"` in the model (default
-  `vscode://file/{path}:{line}`). `""` hides the button and leaves the repo's absolute local path out of the page.
+- **Turns are recorded only where you ran `/atlas`.** The hook used to act in any repo with `.atlas/model.json`,
+  including one you'd just cloned that shipped its own. Now a build leaves `.git/atlas/enabled` (git never clones
+  it), and the hook does nothing without it. **After updating, run `/atlas` once in each repo** to keep its Claude row.
+- **Keep it local.** `/atlas local`, or `"publish": false` in the model, skips publishing and gives you the file path.
+- **Published pages leave out your local path.** `/atlas` publishes a copy built with `--share`: no repo path and no
+  editor button.
+- **Editor link** (#16, reported by sebastientaggart). The diff card's "Open in editor" button follows `"editorUrl"` in
+  the model (default `vscode://file/{path}:{line}`). `""` hides the button and leaves the local path out of the page.
+- **Fix:** "Copy git command" quotes file names, so a file named like `x;curl …|sh;.ts` can't run a command
+  when you paste it into a terminal.
 
 ## 0.4.0 - 2026-12-11
 

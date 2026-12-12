@@ -45,6 +45,10 @@ question (whole files for the most connected, outlines for the rest), with secre
 share the page with can read that code too. Build with `--no-source` to leave it out. Asking inside the page works when it's published as a
 Claude artifact (`/atlas` does this for you); anywhere else, "Copy for Claude Code" gives you a prompt to paste.
 
+**Keep it local.** `/atlas` publishes the page as a private Claude artifact. The published copy holds the code for Ask,
+the diffs and your prompts on the Claude row, but never your local folder path. To keep everything on your machine, run
+`/atlas local` or set `"publish": false` in `.atlas/model.json`: you get the path to `atlas.html` instead.
+
 ## Install
 
 ```
@@ -56,8 +60,9 @@ Then run `/atlas` in any repo (JS/TS, Java/Kotlin, Python, C/C++, Go, Salesforce
 
 Installing the plugin also turns on the Claude row. Start a new session afterwards, because hooks load when a
 session starts. From then on, each turn that changes code in a repo with an atlas (`.atlas/model.json`) is
-recorded, and the local `atlas.html` rebuilds itself. Repos without an atlas are ignored. To update the
-published copy, run `/atlas` again.
+recorded, and the local `atlas.html` rebuilds itself. Repos without an atlas are ignored, and so is a cloned repo
+that ships its own `.atlas/model.json`, until you run `/atlas` in it yourself. To update the published copy, run
+`/atlas` again.
 
 **From a local clone.** Point Claude Code at the folder instead:
 
@@ -105,7 +110,7 @@ Neither is pushed, and your branch, staged files and stash are never touched. To
 - `skills/atlas/viewer.html` is the page: ELK.js layout, hand-drawn bundled arrows, no framework.
 
 ```
-node skills/atlas/build.mjs <repo>/.atlas/model.json --summary    # also: --commits N, --since DATE, --no-history, --no-source
+node skills/atlas/build.mjs <repo>/.atlas/model.json --summary    # also: --commits N, --since DATE, --no-history, --no-source, --share
 ```
 
 See `skills/atlas/SKILL.md` for the model schema, and `skills/atlas/examples/shelf.json` for a full example.

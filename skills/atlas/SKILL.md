@@ -52,9 +52,17 @@ Files in this skill's folder (the base directory shown when this skill loads):
    Repeat until **0 unplaced** and no warnings you can't explain. Read the `connections` list. It should
    tell the story you meant: frontend → server → database, jobs → outside services. If a group connects to
    everything, split it or make it quiet. If it connects to nothing, merge it.
-5. **Publish** `<repo>/.atlas/atlas.html` (as index.html, plus `diffs.json` and `source.json` if written) as a private artifact titled "<Name> atlas", if an artifact publishing
-   tool is available (republish to the same artifact on refresh). Otherwise give the person the file path to
-   open in a browser.
+5. **Publish**, unless the model says `"publish": false` or the person asked for a local-only map (`/atlas local`,
+   "don't publish", "keep it local"). In that case set `"publish": false` in the model so later runs remember it,
+   skip this step, and give the file path to `<repo>/.atlas/atlas.html` instead. To publish, build the shared copy,
+   which leaves out the repo's local path:
+   ```
+   node <skill dir>/build.mjs <repo>/.atlas/model.json --share --out <repo>/.atlas/share/atlas.html
+   ```
+   Then publish `<repo>/.atlas/share/atlas.html` (as index.html, plus `diffs.json` and `source.json` from the same
+   folder if written) as a private artifact titled "<Name> atlas", if an artifact publishing tool is available
+   (republish to the same artifact on refresh). Otherwise give the person the path to the local `atlas.html`. A published
+   page carries the code for Ask, the diffs and the Claude-row prompts: say so the first time you publish for a repo.
 6. **Reply in three lines or fewer:** the link, the top level in one sentence, and anything you couldn't place
    or weren't sure of. No walkthrough. The page is the explanation.
 
@@ -69,7 +77,8 @@ Publish `diffs.json` together with the page. **Code for Ask:** the build also wr
 with `--no-source` or set `"source": false` in the model. Files the model excludes (tests, styles) count as "off the map".
 
 **Claude turns:** the plugin's hook (`hooks/hooks.json` → `turn-hook.mjs`) records what each Claude turn changes in
-repos that have `.atlas/model.json`: a snapshot of the working tree when the person sends a prompt and when Claude
+repos that have `.atlas/model.json` and where a build has run in this clone (it leaves `.git/atlas/enabled`; a
+cloned repo that ships its own model stays untouched until then): a snapshot of the working tree when the person sends a prompt and when Claude
 stops, kept as git trees under `refs/atlas/turns/`, with the prompt in `.git/atlas/turns.jsonl` (inside `.git`, so
 never committed or pushed). The build shows them as a second, purple row above the commits, and the hook rebuilds the
 page after any turn that changed files or moved HEAD. Turns that changed nothing are skipped. Publishing still only
@@ -94,6 +103,7 @@ Hand-placed positions live in the viewer's browser storage. Rebuilding never mov
   "includeRoots": ["include", "src"],  // optional, C/C++: where <angle> includes are looked up
   "open": ["world"],                   // keep as is: the page starts at the top level
   "theme": "auto",                     // optional default: auto | light | dark | pastel | blueprint | neon (readers can switch)
+  "publish": true,                     // optional: false keeps the page local (/atlas gives the file path, never publishes)
   "editorUrl": "vscode://file/{path}:{line}", // optional: the diff card's editor link ({path} = absolute file path,
                                        // {line} = first changed line); "" hides the button and keeps the local path out of the page
   "root": { "id": "world", "kind": "world", "name": "Shelf", "children": [
