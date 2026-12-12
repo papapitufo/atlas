@@ -1,0 +1,305 @@
+{
+ "name": "Atlas",
+ "exclude": [
+  "docs/**",
+  "LICENSE",
+  ".nvmrc",
+  ".gitignore"
+ ],
+ "open": [
+  "world"
+ ],
+ "root": {
+  "id": "world",
+  "kind": "world",
+  "name": "Atlas",
+  "children": [
+   {
+    "id": "dev",
+    "kind": "actor",
+    "name": "Developer",
+    "summary": "Types /atlas to map a repo"
+   },
+   {
+    "id": "reader",
+    "kind": "actor",
+    "name": "Map reader",
+    "summary": "Opens boxes, scrubs history, asks Claude"
+   },
+   {
+    "id": "atlas",
+    "kind": "system",
+    "name": "Atlas",
+    "summary": "Turns a codebase into boxes you open",
+    "children": [
+     {
+      "id": "agent",
+      "kind": "container",
+      "name": "Agent wiring",
+      "summary": "How Claude Code and Pi load Atlas",
+      "children": [
+       {
+        "id": "skill",
+        "name": "Skill",
+        "summary": "Instructions: survey, write model, build, publish",
+        "paths": [
+         "skills/atlas/SKILL.md",
+         "skills/atlas/examples/**"
+        ]
+       },
+       {
+        "id": "plugin",
+        "name": "Plugin manifests",
+        "summary": "Pi package manifest",
+        "paths": [
+         "package.json"
+        ]
+       },
+       {
+        "id": "hooks",
+        "name": "Turn hooks",
+        "summary": "Run the recorder on prompt and stop",
+        "paths": [
+         "hooks/**",
+         "extensions/**"
+        ]
+       }
+      ]
+     },
+     {
+      "id": "engine",
+      "kind": "container",
+      "name": "Builder",
+      "summary": "Scans the repo, writes the page",
+      "children": [
+       {
+        "id": "build",
+        "name": "Map builder",
+        "summary": "Model plus imports, history, tables into HTML",
+        "paths": [
+         "skills/atlas/build.mjs"
+        ]
+       },
+       {
+        "id": "recorder",
+        "name": "Turn recorder",
+        "summary": "Snapshots each Claude turn, triggers rebuild",
+        "paths": [
+         "skills/atlas/turn-hook.mjs"
+        ]
+       }
+      ]
+     },
+     {
+      "id": "page",
+      "kind": "container",
+      "name": "Map page",
+      "summary": "The interactive canvas readers open",
+      "children": [
+       {
+        "id": "viewer",
+        "name": "Viewer",
+        "summary": "Boxes, arrows, timeline, Ask Claude",
+        "paths": [
+         "skills/atlas/viewer.html"
+        ]
+       }
+      ]
+     },
+     {
+      "id": "checks",
+      "kind": "container",
+      "name": "Quality",
+      "summary": "Tests that keep the builder honest",
+      "children": [
+       {
+        "id": "tests",
+        "name": "Tests",
+        "summary": "Per-language import and page checks",
+        "paths": [
+         "test/**"
+        ]
+       }
+      ]
+     },
+     {
+      "id": "demo",
+      "kind": "container",
+      "name": "Demo",
+      "summary": "Fake app and README screenshots",
+      "children": [
+       {
+        "id": "demo-app",
+        "name": "Shelf maker",
+        "summary": "Generates a sample repo with history",
+        "paths": [
+         "demo/make-shelf.mjs"
+        ]
+       },
+       {
+        "id": "demo-rec",
+        "name": "Recorders",
+        "summary": "Headless Chrome screenshots, GIFs, video",
+        "paths": [
+         "demo/capture.mjs",
+         "demo/record-video.mjs"
+        ]
+       }
+      ]
+     },
+     {
+      "id": "readme",
+      "quiet": true,
+      "name": "Docs",
+      "summary": "README and changelog",
+      "paths": [
+       "README.md",
+       "CHANGELOG.md"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "outside",
+    "kind": "outside",
+    "name": "Outside services",
+    "summary": "What Atlas leans on",
+    "children": [
+     {
+      "id": "ext-git",
+      "kind": "external",
+      "name": "Git",
+      "summary": "History, diffs, turn snapshots",
+      "detect": {
+       "text": "spawnSync\\(\"git\"|\\[\"git\"|\"git\",",
+       "label": "CLI"
+      }
+     },
+     {
+      "id": "ext-claude",
+      "kind": "external",
+      "name": "Claude",
+      "summary": "Answers questions about a box",
+      "detect": {
+       "text": "window\\.claude",
+       "label": "sample"
+      }
+     },
+     {
+      "id": "ext-cdn",
+      "kind": "external",
+      "name": "Fonts and ELK",
+      "summary": "Web fonts and layout engine",
+      "detect": {
+       "hosts": "fonts\\.googleapis\\.com|cdn\\.jsdelivr\\.net",
+       "label": "HTTPS"
+      }
+     },
+     {
+      "id": "ext-chrome",
+      "kind": "external",
+      "name": "Headless Chrome",
+      "summary": "Records demo media",
+      "detect": {
+       "packages": [
+        "puppeteer-core"
+       ],
+       "label": "CDP"
+      }
+     },
+     {
+      "id": "ext-pi",
+      "kind": "external",
+      "name": "Pi agent",
+      "summary": "Coding agent hosting the extension",
+      "detect": {
+       "text": "@earendil-works/pi-coding-agent",
+       "label": "API"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "links": [
+  {
+   "from": "dev",
+   "to": "skill",
+   "label": "/atlas"
+  },
+  {
+   "from": "reader",
+   "to": "viewer",
+   "label": "HTTPS"
+  },
+  {
+   "from": "skill",
+   "to": "skills/atlas/build.mjs",
+   "label": "runs"
+  },
+  {
+   "from": "hooks/hooks.json",
+   "to": "skills/atlas/turn-hook.mjs",
+   "label": "hook"
+  },
+  {
+   "from": "extensions/atlas.ts",
+   "to": "skills/atlas/turn-hook.mjs",
+   "label": "spawns"
+  },
+  {
+   "from": "skills/atlas/turn-hook.mjs",
+   "to": "skills/atlas/build.mjs",
+   "label": "rebuild"
+  },
+  {
+   "from": "skills/atlas/build.mjs",
+   "to": "skills/atlas/viewer.html",
+   "label": "fills"
+  },
+  {
+   "from": "tests",
+   "to": "skills/atlas/build.mjs",
+   "label": "runs"
+  },
+  {
+   "from": "test/pi-extension.test.mjs",
+   "to": "extensions/atlas.ts",
+   "label": "loads"
+  },
+  {
+   "from": "demo/capture.mjs",
+   "to": "skills/atlas/viewer.html",
+   "label": "screenshots"
+  },
+  {
+   "from": "demo/record-video.mjs",
+   "to": "skills/atlas/viewer.html",
+   "label": "records"
+  }
+ ],
+ "notes": {
+  "demo/record-video.mjs": "Records a walkthrough video of a built atlas.",
+  "SKILL.md": "What Claude does when someone types /atlas.",
+  "shelf.json": "Worked example model for a made-up Next.js app.",
+  "plugin.json": "Claude Code plugin manifest.",
+  "marketplace.json": "Marketplace listing for the plugin.",
+  "package.json": "Pi package entry: extension and skills.",
+  "hooks.json": "Prompt and stop hooks that call the recorder.",
+  "foreman.yml": "Foreman pipeline settings and workflow.",
+  "smoke.sh": "Parses every script and maps Atlas itself.",
+  "README.md": "What Atlas is and how to install it.",
+  "CHANGELOG.md": "Release notes.",
+  "custom-extensions.test.mjs": "Files of unknown languages still land on the map.",
+  "viewer.html": "The map page; the builder pastes data in."
+ },
+ "extensions": [
+  ".mjs",
+  ".js",
+  ".ts",
+  ".html",
+  ".json",
+  ".md",
+  ".sh"
+ ]
+}

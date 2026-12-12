@@ -604,6 +604,9 @@ themeSel.onchange = () => { setTheme(themeSel.value); themeSel.blur(); };
 // Two rows: commits, and Claude turns (recorded by the plugin's hook). A selection lives in one row.
 const H = D.history, ticks = document.getElementById("ticks"), tticks = document.getElementById("tticks");
 const LANES = { c: H?.commits || [], t: H?.turns || [] }, laneEl = { c: ticks, t: tticks };
+// The turns row is named after who made the turns: "Claude", "Pi", or "Agents" when there are several.
+const AG = (() => { const s = new Set(LANES.t.map((c) => c.a || "Claude")); return s.size > 1 ? "Agents" : [...s][0] || "Claude"; })();
+document.querySelector("#laneT .lbl").textContent = AG; tticks.setAttribute("aria-label", AG === "Agents" ? "Agent turns" : `${AG} turns`);
 const byH = new Map([...LANES.c, ...LANES.t].map((c) => [c.h, c]));
 const picked = () => (cur ? LANES[cur.lane].slice(cur.a, cur.b + 1) : []);
 let cur = null, chg = null, chgMax = 1, span = { add: [], del: [] }, diffData = null;
@@ -641,8 +644,8 @@ function setSpan(a, b, lane = "c") {
   if (cur) {
     const cs = picked(), isT = cur.lane === "t", add = cs.reduce((x, c) => x + c.files.reduce((y, f) => y + f.add, 0), 0), del = cs.reduce((x, c) => x + c.files.reduce((y, f) => y + f.del, 0), 0);
     const out = cs.reduce((x, c) => x + c.out, 0);
-    document.getElementById("capT").textContent = cs.length === 1 ? cs[0].s : `${cs.length} ${isT ? "Claude turns" : "commits"}`;
-    document.getElementById("capM").textContent = (cs.length === 1 ? (isT ? `Claude · ${fmtWhen(cs[0].d)}` : `${cs[0].sh} · ${cs[0].a} · ${fmtDay(cs[0].d)}`) : `${fmtDay(cs[0].d)} → ${fmtDay(cs[cs.length - 1].d)}`) + ` · +${add.toLocaleString()} −${del.toLocaleString()}` + (span.add.length || span.del.length ? ` · ${span.add.length} new, ${span.del.length} gone arrows` : "") + (out ? ` · ${out} files off the map` : "");
+    document.getElementById("capT").textContent = cs.length === 1 ? cs[0].s : `${cs.length} ${isT ? (AG === "Agents" ? "agent" : AG) + " turns" : "commits"}`;
+    document.getElementById("capM").textContent = (cs.length === 1 ? (isT ? `${cs[0].a || "Claude"} · ${fmtWhen(cs[0].d)}` : `${cs[0].sh} · ${cs[0].a} · ${fmtDay(cs[0].d)}`) : `${fmtDay(cs[0].d)} → ${fmtDay(cs[cs.length - 1].d)}`) + ` · +${add.toLocaleString()} −${del.toLocaleString()}` + (span.add.length || span.del.length ? ` · ${span.add.length} new, ${span.del.length} gone arrows` : "") + (out ? ` · ${out} files off the map` : "");
     cap.classList.add("on");
   } else cap.classList.remove("on");
   renderNodes(); paintSelection();
@@ -661,7 +664,7 @@ if (LANES.c.length || LANES.t.length) {
     el.addEventListener("pointermove", (ev) => {
       const b = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("button"); const mine = b && b.parentElement === el;
       if (down != null && mine) { if (!cur || +b.dataset.i !== cur.b) setSpan(down, +b.dataset.i, L); return; }
-      if (mine) { const c = list[+b.dataset.i]; tip.innerHTML = `<b>${esc(c.s)}</b><div class="m">${L === "t" ? `Claude · ${esc(fmtWhen(c.d))}` : `${esc(c.sh)} · ${esc(c.a)} · ${esc(fmtDay(c.d))}`} · ${c.files.length} files</div>`; tip.classList.add("on"); tip.style.left = Math.min(ev.clientX, innerWidth - tip.offsetWidth - 12) + "px"; tip.style.top = ev.clientY - tip.offsetHeight - 14 + "px"; }
+      if (mine) { const c = list[+b.dataset.i]; tip.innerHTML = `<b>${esc(c.s)}</b><div class="m">${L === "t" ? `${esc(c.a || "Claude")} · ${esc(fmtWhen(c.d))}` : `${esc(c.sh)} · ${esc(c.a)} · ${esc(fmtDay(c.d))}`} · ${c.files.length} files</div>`; tip.classList.add("on"); tip.style.left = Math.min(ev.clientX, innerWidth - tip.offsetWidth - 12) + "px"; tip.style.top = ev.clientY - tip.offsetHeight - 14 + "px"; }
     });
     el.addEventListener("pointerup", () => { down = null; });
     el.addEventListener("pointerleave", () => tip.classList.remove("on"));
@@ -707,7 +710,7 @@ async function showDiff(path) {
   let html = "";
   for (const h of shas) {
     const c = byH.get(h), patch = data[h]?.[path];
-    html += `<div class="cm">${c.ra ? `Claude · ${esc(fmtWhen(c.d))}` : esc(c.sh)} · ${esc(c.s)}</div>`;
+    html += `<div class="cm">${c.ra ? `${esc(c.a || "Claude")} · ${esc(fmtWhen(c.d))}` : esc(c.sh)} · ${esc(c.s)}</div>`;
     if (!patch) { html += `<div class="hk">(not stored: too large, or past the diff cap)</div>`; continue; }
     for (const line of patch.split("\n")) {
       if (/^(diff --git|index |--- |\+\+\+ |similarity|rename |new file|deleted file)/.test(line)) continue;
@@ -728,7 +731,7 @@ document.getElementById("diffAsk").onclick = () => { const id = "f:" + diffBox.d
 async function changeContext(id) {
   const v = chg?.get(id); if (!v) return "";
   const cs = picked().filter((c) => c.files.some((f) => v.files.has(f.p)));
-  let t = `CHANGES IN THIS BOX (selected ${cur.lane === "t" ? "Claude turns; each line is what the person asked" : "commits"})\n` + cs.map((c) => `- ${c.ra ? fmtWhen(c.d) : c.sh} ${c.s}`).join("\n") + "\nFiles:\n" + [...v.files.values()].map((f) => `- ${f.p} (${f.st}, +${f.add} −${f.del})`).join("\n");
+  let t = `CHANGES IN THIS BOX (selected ${cur.lane === "t" ? "agent turns; each line is what the person asked" : "commits"})\n` + cs.map((c) => `- ${c.ra ? fmtWhen(c.d) : c.sh} ${c.s}`).join("\n") + "\nFiles:\n" + [...v.files.values()].map((f) => `- ${f.p} (${f.st}, +${f.add} −${f.del})`).join("\n");
   const inBox = (x) => chains.get(x[0])?.includes(id) || chains.get(x[1])?.includes(id);
   const na = span.add.filter(inBox).slice(0, 20), nd = span.del.filter(inBox).slice(0, 20);
   if (na.length) t += "\nNew arrows: " + na.map(([a, b]) => `${pathOf(a)} → ${pathOf(b)}`).join("; ");
