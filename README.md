@@ -171,6 +171,12 @@ In Pi: `pi update --extensions` (a local path install picks up changes on `/relo
 3. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 4. Create the GitHub release from the changelog entry: `gh release create vX.Y.Z --title "Atlas X.Y.Z" --notes-file <entry>`.
 
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out and what a
+pull request needs. Report security problems privately, through
+[Report a vulnerability](https://github.com/papapitufo/atlas/security/advisories/new).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
