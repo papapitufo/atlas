@@ -3,7 +3,7 @@
 Atlas follows the `version` in `.claude-plugin/plugin.json`. Claude Code uses it to decide whether there's an
 update, so raise it with every release (see "Releasing" in the README).
 
-## Unreleased
+## 0.6.0 - 2026-12-12
 
 - **Rust** (#17, by zdcthomas). `.rs` files get arrows from real `use` trees and `crate::` / `super::` / `self::` paths, with one module
   index per Cargo package, across workspace crates and through `pub use x::*`. Outside crates match `detect.packages`
@@ -13,6 +13,9 @@ update, so raise it with every release (see "Releasing" in the README).
   (c) …`), and so are tool directives (`eslint-disable`, `deno-lint-ignore-file`) and `=====` rules. An `@description`,
   `@file` or `@fileoverview` tag wins over the plain comment. `"summaryIgnore"` in the model drops anything
   project-specific. A description that credits ported code mid-sentence is kept.
+- **The turns row is named after the agent:** "Claude", "Pi", or "Agents" when turns come from more than one
+  (suggested by codeslinger in #12).
+- **Contributing:** tests run on every pull request, and there's a CONTRIBUTING guide with issue and PR templates.
 
 ## 0.5.0 - 2026-12-11
 
