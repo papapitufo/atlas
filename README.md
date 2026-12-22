@@ -319,6 +319,7 @@ Thank you to everyone whose pull request made it in:
 <a href="https://github.com/LoyVanBeek" title="LoyVanBeek"><img src="https://github.com/LoyVanBeek.png?size=96" width="48" height="48" alt="LoyVanBeek"></a>
 <a href="https://github.com/stevenw1" title="stevenw1"><img src="https://github.com/stevenw1.png?size=96" width="48" height="48" alt="stevenw1"></a>
 <a href="https://github.com/epeicher" title="epeicher"><img src="https://github.com/epeicher.png?size=96" width="48" height="48" alt="epeicher"></a>
+<a href="https://github.com/abhisharma2" title="abhisharma2"><img src="https://github.com/abhisharma2.png?size=96" width="48" height="48" alt="abhisharma2"></a>
 </p>
 
 - [@vpatel85](https://github.com/vpatel85): [#6](https://github.com/papapitufo/atlas/pull/6) Keep $ patterns in page data as plain text · [#39](https://github.com/papapitufo/atlas/pull/39) Read Groovy files like Java and Kotlin
@@ -335,6 +336,7 @@ Thank you to everyone whose pull request made it in:
 - [@LoyVanBeek](https://github.com/LoyVanBeek): [#32](https://github.com/papapitufo/atlas/pull/32) Port the OpenCode plugin to the V2 plugin API
 - [@stevenw1](https://github.com/stevenw1): [#36](https://github.com/papapitufo/atlas/pull/36) Record turns in repos that ignore the whole .atlas folder
 - [@epeicher](https://github.com/epeicher): [#43](https://github.com/papapitufo/atlas/pull/43) Read path aliases from jsconfig.json · [#44](https://github.com/papapitufo/atlas/pull/44) Read PHP: arrows, summaries and outlines
+- [@abhisharma2](https://github.com/abhisharma2): [#45](https://github.com/papapitufo/atlas/pull/45) Elixir: module arrows, HEEx, Ecto tables, @moduledoc summaries
 <!-- contributors:end -->
 
 Every merged pull request gets its author a place here, kept up to date by a workflow after each merge. Changes also
