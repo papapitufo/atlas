@@ -24,7 +24,7 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".groovy": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs", ".php": "php", ".ex": "ex", ".exs": "ex", ".heex": "ex" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".groovy": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs", ".php": "php", ".ex": "ex", ".exs": "ex", ".heex": "ex", ".cs": "cs" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
@@ -46,9 +46,11 @@ const skipped = (rel) => rel.split("/").some((name, i, parts) => {
 });
 const repoFiles = listed ? listed.filter((f) => !skipped(f)).sort() : [];
 if (!listed) (function walk(dir) {
-  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+  const entries = fs.readdirSync(path.join(repo, dir), { withFileTypes: true });
+  const dotnet = entries.some((e) => e.name.endsWith(".csproj")); // a .NET project builds into bin/ and obj/ beside it
+  for (const e of entries) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || (dotnet && (e.name === "bin" || e.name === "obj")) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
     if (e.isDirectory()) walk(rel); else repoFiles.push(rel);
   }
 })("");
@@ -251,9 +253,11 @@ function pyImports(f, text) {
 // #[path], modules made by macros, and a [lib] or [[bin]] with its own name or path.
 const rsCrates = [];
 if (files.some((f) => langOf(f) === "rs")) (function find(dir) {
-  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+  const entries = fs.readdirSync(path.join(repo, dir), { withFileTypes: true });
+  const dotnet = entries.some((e) => e.name.endsWith(".csproj")); // a .NET project builds into bin/ and obj/ beside it
+  for (const e of entries) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || (dotnet && (e.name === "bin" || e.name === "obj")) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
     if (e.isDirectory()) find(rel);
     else if (e.name === "Cargo.toml") {
       const m = fs.readFileSync(path.join(repo, rel), "utf8").match(/^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m);
@@ -357,9 +361,11 @@ function cppImports(f, text) {
 const goFiles = files.filter((f) => langOf(f) === "go");
 const goMods = []; // { mod, dir }
 if (goFiles.length) (function walk(dir) {
-  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
+  const entries = fs.readdirSync(path.join(repo, dir), { withFileTypes: true });
+  const dotnet = entries.some((e) => e.name.endsWith(".csproj")); // a .NET project builds into bin/ and obj/ beside it
+  for (const e of entries) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
-    if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
+    if (e.name.startsWith(".") || SKIP.includes(e.name) || (dotnet && (e.name === "bin" || e.name === "obj")) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
     if (e.isDirectory()) walk(rel);
     else if (e.name === "go.mod") { const m = fs.readFileSync(path.join(repo, rel), "utf8").match(/^module\s+"?([^\s"]+)"?/m); if (m) goMods.push({ mod: m[1], dir }); }
   }
@@ -635,7 +641,392 @@ function exImports(f, text) {
   if (!heex) for (const g of exTemplatesOf(f, text)) local.add(g);
   return { local: [...local].filter((x) => x !== f), external: [...external] };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports, rs: rsImports, php: phpImports, ex: exImports };
+// C#: an index of the types each file declares (class, struct, interface, record, enum, delegate), by full name (the
+// namespace, then any type around it) and generic arity, so Result and Result<T> are told apart. A partial type keeps
+// every file it is written in; a `file class` is only its own file's. A file reaches a type by bare name in the types it
+// declares, its own namespace and the ones above it, through `using` lines (relative to the namespace they sit in),
+// aliases and `using static`, through global usings (`global using` in the project's code, <Using> in its .csproj and
+// in the nearest Directory.Build.props), and by qualified name (`Billing.Invoice`, `global::Shop.Money`). `[Audit]`
+// finds AuditAttribute. An extension method links a file that calls `.AddShop(` with a fitting number of arguments
+// through a namespace it imports.
+// Only code names things: comments, preprocessor lines and strings (regular, verbatim, raw; interpolated ones keep the
+// code in their holes) are taken out first, in one pass, and only the first branch of an #if is read. A member
+// (`x.Order`), a call (`Order()`), a named argument or property pattern (`Order: 1`), an assignment (`Order = 1`), a
+// value in an expression (`return Order;`, `Order > 0`), a declared name (`int Order;`) and an enum member are not types.
+// Outside: a `using` of a namespace the repo doesn't own (none of its types, or declared outside every project's root
+// namespace, as `Microsoft.Extensions.DependencyInjection` often is), and an unknown qualified type (`new Stripe.Charge()`),
+// named as written. Not read: razor/cshtml, source generators, C# 14 `extension` blocks, nested types reached through a
+// base class, attributes on lambdas.
+const CS_STR = /(\$*)(@?)(\$*)"/y;
+// From a quote (or the $ and @ before it) to just past the closing quote. Holes are the code of interpolated strings.
+function csString(text, i) {
+  CS_STR.lastIndex = i;
+  const m = CS_STR.exec(text);
+  if (!m) return null;
+  const n = text.length, dollars = m[1].length + m[3].length, verbatim = !!m[2], at = i + m[0].length - 1, holes = [];
+  let q = 0;
+  while (text[at + q] === '"') q++;
+  if (q === 2) return { end: at + 2, holes, body: "" }; // ""
+  let j = at + q, body = "";
+  if (q >= 3) { // raw: closes on as many quotes as it opened with; holes open on as many braces as there are $
+    const close = '"'.repeat(q), open = "{".repeat(Math.max(dollars, 1));
+    while (j < n && !text.startsWith(close, j)) {
+      if (dollars && text.startsWith(open, j)) {
+        let r = 0; while (text[j + r] === "{") r++;
+        const e = csHoleEnd(text, j + r);
+        holes.push({ from: j + r, to: e });
+        j = e; for (let k = 0; k < dollars && text[j] === "}"; k++) j++;
+        continue;
+      }
+      body += text[j++];
+    }
+    return { end: Math.min(j + q, n), holes, body };
+  }
+  while (j < n) {
+    const c = text[j];
+    if (c === "\\" && !verbatim) { body += text.slice(j, j + 2); j += 2; continue; }
+    if (c === '"') { if (verbatim && text[j + 1] === '"') { body += '"'; j += 2; continue; } return { end: j + 1, holes, body }; }
+    if (dollars && (c === "{" || c === "}") && text[j + 1] === c) { body += c; j += 2; continue; } // {{ and }} are text
+    if (dollars && c === "{") { const e = csHoleEnd(text, j + 1); holes.push({ from: j + 1, to: e }); j = e + 1; continue; }
+    if (c === "\n" && !verbatim) break; // a regular string can't cross a line
+    body += c; j++;
+  }
+  return { end: Math.min(j, n), holes, body };
+}
+function csHoleEnd(text, i) { // the } that closes a hole, past strings and chars inside it
+  for (let d = 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || ((c === "$" || c === "@") && /^[$@]*"/.test(text.slice(i, i + 4)))) { const s = csString(text, i); if (s) { i = s.end - 1; continue; } }
+    if (c === "'") { const e = csCharEnd(text, i); if (e) { i = e - 1; continue; } }
+    if (c === "{") d++; else if (c === "}" && --d === 0) return i;
+  }
+  return text.length;
+}
+function csCharEnd(text, i) { // just past 'x', '\'', '\u0041'; 0 when it isn't a char literal
+  const j = text[i + 1] === "\\" ? text.indexOf("'", i + 3) : text[i + 2] === "'" ? i + 2 : -1;
+  return j > i && j - i <= 12 ? j + 1 : 0;
+}
+// Only the first branch of each #if is kept: two branches that each open `class A : B {` would leave a brace unclosed.
+function csIfFirst(text) {
+  if (!text.includes("#")) return text;
+  const stack = [];
+  let skip = false;
+  return text.split("\n").map((l) => {
+    const d = l.match(/^\s*#\s*(if|elif|else|endif)\b/);
+    if (d) {
+      if (d[1] === "if") stack.push(skip);
+      else if (d[1] === "endif") skip = stack.length ? stack.pop() : false;
+      else if (stack.length) skip = true;
+      return l;
+    }
+    return skip ? "" : l;
+  }).join("\n");
+}
+// The code with comments, preprocessor lines and strings taken out (a string leaves "" and the code of its holes),
+// and the text of the strings, for SQL.
+function csScan(text) {
+  let code = "";
+  const strings = [], n = text.length;
+  for (let i = 0; i < n; ) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") { const e = text.indexOf("\n", i); i = e < 0 ? n : e; code += " "; continue; }
+    if (c === "/" && text[i + 1] === "*") { const e = text.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; code += " "; continue; }
+    if (c === "#" && /^[ \t]*$/.test(text.slice(text.lastIndexOf("\n", i - 1) + 1, i))) { const e = text.indexOf("\n", i); i = e < 0 ? n : e; continue; } // #if, #region, #nullable
+    if (c === "'") { const e = csCharEnd(text, i); if (e) { code += "' '"; i = e; continue; } }
+    if (c === '"' || c === "$" || c === "@") {
+      const s = csString(text, i);
+      if (s) {
+        strings.push(s.body);
+        code += '""';
+        for (const h of s.holes) { const inner = csScan(text.slice(h.from, h.to)); code += ` (${inner.code}) `; strings.push(...inner.strings); }
+        i = s.end;
+        continue;
+      }
+    }
+    code += c; i++;
+  }
+  return { code, strings };
+}
+const CS_TYPE_WORDS = new Set(["class", "struct", "interface", "record", "enum", "delegate", "namespace"]);
+// Words before a name that aren't its type: modifiers and keywords. After any other word the name is being declared.
+const CS_NOT_TYPE = new Set(("abstract as async await base case checked class const default delegate do else enum event explicit extern file fixed goto " +
+  "implicit in interface internal is lock namespace new not operator or and out override params partial private protected public readonly record ref " +
+  "required return scoped sealed sizeof static struct switch throw typeof unchecked unsafe using virtual volatile when where with yield nameof").split(" "));
+// A type argument list holds names, dots, commas, ?, [] and (tuples): never &, |, +, !, =, ; or braces, so `a < b && c > d`
+// isn't one.
+const CS_GEN = String.raw`<[^<>;{}=&|+!]*(?:<[^<>;{}=&|+!]*(?:<[^<>;{}=&|+!]*>[^<>;{}=&|+!]*)*>[^<>;{}=&|+!]*)*>`;
+const CS_GEN_AT = new RegExp(CS_GEN, "y");
+const csBack = (code, gt) => { for (let i = gt, d = 0; i >= 0; i--) { if (code[i] === ">") d++; else if (code[i] === "<" && --d === 0) return i; } return gt; }; // the < of a >
+// The arguments between the ( at `open` and its ), split at the commas of that level (not those of Dictionary<K, V>).
+function csArgs(code, open) {
+  const out = [];
+  let d = 0, from = open + 1;
+  for (let i = open; i < code.length; i++) {
+    const c = code[i];
+    if (c === "<") { CS_GEN_AT.lastIndex = i; const g = CS_GEN_AT.exec(code); if (g) { i += g[0].length - 1; continue; } }
+    if ("([{".includes(c)) d++;
+    else if (")]}".includes(c) && --d === 0) { out.push(code.slice(from, i)); break; }
+    else if (c === "," && d === 1) { out.push(code.slice(from, i)); from = i + 1; }
+  }
+  return out.map((x) => x.trim()).filter((x, i, all) => x || all.length > 1);
+}
+const csArity = (gen) => { // Pair<int, Dictionary<string, int>> has two
+  if (!gen) return 0;
+  let d = 0, n = 1;
+  for (const c of gen.slice(1, -1)) { if (c === "<" || c === "(" || c === "[") d++; else if (c === ">" || c === ")" || c === "]") d--; else if (c === "," && !d) n++; }
+  return n;
+};
+const CS_DECL = new RegExp(String.raw`\bnamespace\s+((?:global::)?[\w.]+)\s*([;{])|\b(class|struct|interface|record|enum)\s+(?:(?:class|struct)\s+)?@?([A-Za-z_]\w*)\s*(${CS_GEN})?|\bdelegate\s+[^;{}()=]*?\b([A-Za-z_]\w*)\s*(${CS_GEN})?\s*\(|[{};]`, "g");
+const CS_USING = /(?<![\w.])(global\s+)?using\s+(static\s+)?(?:@?(\w+)\s*=\s*)?((?:global::)?[\w.]+)\s*(<[^;]*>)?\s*;/g;
+const CS_FILE_LOCAL = /(?:^|[^\w.@])file\s+(?:(?:public|internal|static|sealed|abstract|partial|readonly|unsafe|ref)\s+)*$/;
+// The members of an enum body: the name after { or each comma of that level, past any attributes. Their values
+// (`Big = Limits.Max`) and attributes stay code.
+function csEnumMembers(code, from, to, cuts) {
+  let d = 0, expect = true;
+  for (let i = from + 1; i < to; i++) {
+    const c = code[i];
+    if (c === "[" && d === 0 && expect) { let k = 0; for (; i < to; i++) { if (code[i] === "[") k++; else if (code[i] === "]" && !--k) break; } continue; }
+    if ("([{".includes(c)) d++;
+    else if (")]}".includes(c)) d--;
+    else if (c === "," && d === 0) expect = true;
+    else if (expect && d === 0 && /[A-Za-z_@]/.test(c)) { let e = i; while (e < to && /[\w@]/.test(code[e])) e++; cuts.push([i, e]); i = e - 1; expect = false; }
+  }
+}
+// Where an attribute's name stands: just inside [ or after a comma of that section, past a target (`assembly:`).
+// A [ counts only where a statement or member can start, so an indexer (xs[0]) or a collection (= [1, 2]) doesn't.
+function csAttrHeads(code) {
+  const heads = new Set();
+  for (let i = code.indexOf("["); i >= 0; i = code.indexOf("[", i + 1)) {
+    let p = i - 1;
+    while (p >= 0 && /\s/.test(code[p])) p--;
+    if (p >= 0 && !"{};](,".includes(code[p])) continue;
+    for (let j = i + 1, d = 0, expect = true; j < code.length; j++) {
+      const c = code[j];
+      if (d === 0 && c === "]") break;
+      if ("([{".includes(c)) { d++; expect = false; }
+      else if (")]}".includes(c)) d--;
+      else if (d === 0 && c === ",") expect = true;
+      else if (d === 0 && expect && /[A-Za-z_@]/.test(c)) {
+        let e = j; while (e < code.length && /[\w@]/.test(code[e])) e++;
+        let k = e; while (/\s/.test(code[k] || "")) k++;
+        if (code[k] === ":" && code[k + 1] !== ":") { j = k; continue; } // [assembly: X], [return: X]
+        heads.add(j); expect = false; j = e - 1;
+      }
+    }
+  }
+  return heads;
+}
+// One walk over the code: the namespaces and types it declares, its using lines, its extension methods, and the code
+// left to read for names (using lines, namespace lines and enum members blanked).
+function csWalk(text) {
+  const { code, strings } = csScan(csIfFirst(text));
+  const types = [], spaces = new Set(), usings = [], exts = [], cuts = [], nsAt = [];
+  let fileNs = "", pending = null;
+  const stack = [];
+  const nsNow = () => stack.findLast((x) => x.kind === "ns")?.name ?? fileNs;
+  for (const m of code.matchAll(CS_DECL)) {
+    if (m[1]) {
+      const name = m[1].replace(/^global::/, ""), full = nsNow() ? `${nsNow()}.${name}` : name;
+      spaces.add(full); cuts.push([m.index, m.index + m[0].length - 1]);
+      if (m[2] === ";") fileNs = full; else stack.push({ kind: "ns", name: full });
+      nsAt.push({ at: m.index, ns: full });
+      continue;
+    }
+    const name = m[4] || m[6];
+    if (name) {
+      if (CS_NOT_TYPE.has(name) || name === "where") continue; // `where T : class` then `where U : …`
+      const outer = stack.findLast((x) => x.kind !== "other"), inType = outer && outer.kind !== "ns";
+      const prefix = inType ? outer.name : nsNow(), full = prefix ? `${prefix}.${name}` : name;
+      const fileLocal = (inType && outer.fileLocal) || CS_FILE_LOCAL.test(code.slice(Math.max(m.index - 80, 0), m.index));
+      types.push({ full, arity: csArity(m[5] || m[7]), ns: nsNow(), fileLocal });
+      if (m[4]) pending = { kind: m[3] === "enum" ? "enum" : "type", name: full, fileLocal };
+      continue;
+    }
+    if (m[0] === "{") { stack.push({ ...(pending || { kind: "other" }), from: m.index }); pending = null; }
+    else if (m[0] === "}") { const top = stack.pop(); if (top?.kind === "enum") csEnumMembers(code, top.from, m.index, cuts); if (top?.kind === "ns") nsAt.push({ at: m.index, ns: nsNow() }); }
+    else pending = null; // `record Money(decimal Amount);` has no body
+  }
+  if (!spaces.size) spaces.add("");
+  const nsOf = (at) => nsAt.findLast((x) => x.at <= at)?.ns ?? "";
+  for (const m of code.matchAll(CS_USING)) {
+    usings.push({ global: !!m[1], static: !!m[2], alias: m[3] || null, target: m[4].replace(/^global::/, ""), arity: csArity(m[5]), ns: nsOf(m.index) });
+    cuts.push([m.index, m.index + m[0].length]);
+  }
+  // Name<T>(this X x, …), read back from the (. Not a call that passes `this as X` or `this is X`.
+  for (const m of code.matchAll(/\(\s*this\s+(?!(?:is|as|switch|with|and|or|not)\b)[@\w]/g)) {
+    let i = m.index - 1, gen = "";
+    while (/\s/.test(code[i] || "")) i--;
+    if (code[i] === ">") { const lt = csBack(code, i); gen = code.slice(lt, i + 1); i = lt - 1; while (/\s/.test(code[i] || "")) i--; }
+    let s0 = i; while (s0 >= 0 && /\w/.test(code[s0])) s0--; // read back, not code.slice(0, i).match(/\w+$/): that rescans the file per method
+    const name = s0 < i ? code.slice(s0 + 1, i + 1) : undefined;
+    if (!name || CS_NOT_TYPE.has(name)) continue;
+    const params = csArgs(code, m.index).slice(1); // past the `this` one
+    const max = params.some((x) => /^params\b/.test(x)) ? Infinity : params.length, min = params.filter((x) => !/^params\b/.test(x) && !/=/.test(x)).length;
+    exts.push({ ns: nsOf(m.index), name, arity: csArity(gen), min, max });
+  }
+  const chars = code.split("");
+  for (const [a, b] of cuts) for (let i = a; i < b; i++) if (chars[i] !== "\n") chars[i] = " ";
+  return { code: chars.join(""), strings, types, spaces: [...spaces], usings, exts };
+}
+// file -> walk; full name -> [{ file, arity }]; every namespace; namespaces holding a type; ns -> method -> [ext]
+const csInfo = new Map(), csTypes = new Map(), csSpaces = new Set(), csTypeSpaces = new Set(), csExt = new Map();
+for (const f of files) if (langOf(f) === "cs") {
+  const w = csWalk(src.get(f));
+  csInfo.set(f, w);
+  for (const t of w.types) if (!t.fileLocal) { (csTypes.get(t.full) || csTypes.set(t.full, []).get(t.full)).push({ file: f, arity: t.arity }); csTypeSpaces.add(t.ns); }
+  for (const ns of w.spaces) for (let p = ns; p; p = p.slice(0, Math.max(p.lastIndexOf("."), 0))) csSpaces.add(p);
+  for (const x of w.exts) { const by = csExt.get(x.ns) || csExt.set(x.ns, new Map()).get(x.ns); (by.get(x.name) || by.set(x.name, []).get(x.name)).push({ ...x, file: f }); }
+}
+// Projects: a file belongs to the nearest folder with a .csproj. Global usings come from that project's code, its
+// .csproj and the nearest Directory.Build.props, as MSBuild reads them. Each project's name (and RootNamespace) is a
+// root of the namespaces the repo owns.
+const csprojs = repoFiles.filter((f) => f.endsWith(".csproj")), csprojDirs = new Set(csprojs.map((f) => path.posix.dirname(f)));
+const csProps = new Set(repoFiles.filter((f) => path.posix.basename(f) === "Directory.Build.props").map((f) => path.posix.dirname(f)));
+const csUp = (dir, has) => { for (let d = dir; ; d = path.posix.dirname(d)) { if (has.has(d)) return d; if (d === "." || d === "/" || d === "") return null; } };
+const csProjectOf = (f) => csUp(path.posix.dirname(f), csprojDirs) ?? "";
+const csXml = (rel) => { try { return fs.readFileSync(path.join(repo, rel), "utf8"); } catch { return ""; } };
+const csRoots = new Set();
+for (const p of csprojs) {
+  csRoots.add(path.posix.basename(p, ".csproj"));
+  for (const m of csXml(p).matchAll(/<(?:RootNamespace|AssemblyName)>\s*([\w.]+)\s*</g)) csRoots.add(m[1]);
+}
+const csUnderRoot = (ns) => [...csRoots].some((r) => ns === r || ns.startsWith(r + ".") || r.startsWith(ns + "."));
+// Does the repo own this namespace? Beside projects: one of theirs. Without any: one that holds a type of the repo's.
+const csOwns = (ns) => (csRoots.size ? csSpaces.has(ns) && csUnderRoot(ns) : csTypeSpaces.has(ns));
+const csGlobals = new Map(); // project dir -> { usings, statics, aliases }
+function csMsbuildUsings(rel, g) {
+  for (const m of csXml(rel).matchAll(/<Using\b([^>]*)>/g)) {
+    const attr = (k) => (m[1].match(new RegExp(`\\b${k}\\s*=\\s*["']([^"']*)["']`, "i")) || [])[1];
+    const inc = attr("Include");
+    if (!inc) continue;
+    if (attr("Alias")) g.aliases.set(attr("Alias"), { target: inc.replace(/<.*$/, ""), arity: csArity(inc.match(/<.*>$/)?.[0]) });
+    else if (/^true$/i.test(attr("Static") || "")) g.statics.add(inc); else g.usings.add(inc);
+  }
+}
+function csGlobalsOf(proj) {
+  if (csGlobals.has(proj)) return csGlobals.get(proj);
+  const g = { usings: new Set(), statics: new Set(), aliases: new Map(), outside: [] };
+  csGlobals.set(proj, g);
+  for (const p of csprojs) if (path.posix.dirname(p) === (proj || ".")) csMsbuildUsings(p, g);
+  const props = csUp(proj || ".", csProps);
+  if (props !== null) csMsbuildUsings(path.posix.join(props, "Directory.Build.props"), g);
+  // MSBuild's <Using> lines have no file of their own: someone else's namespace there is outside for every file.
+  g.outside = [...g.usings, ...g.statics].filter((ns) => !csTypes.has(ns) && !(csSpaces.has(ns) && csOwns(ns)));
+  for (const [f, w] of csInfo) if (csProjectOf(f) === proj) for (const u of w.usings) if (u.global) {
+    if (u.alias) g.aliases.set(u.alias, { target: u.target, arity: u.arity }); else if (u.static) g.statics.add(u.target); else g.usings.add(u.target);
+  }
+  return g;
+}
+const csPrefixes = (ns) => { const out = []; for (let p = ns; ; p = p.slice(0, Math.max(p.lastIndexOf("."), 0))) { out.push(p); if (!p) return out; } };
+const csJoin = (a, b) => (a ? `${a}.${b}` : b);
+const csHas = (full, arity) => { const list = csTypes.get(full); return !!list && (arity == null || list.some((x) => x.arity === arity)); };
+const CS_CHAIN = /(?<![\w.@$])(global::)?@?[A-Za-z_]\w*(?:\s*\.\s*@?[A-Za-z_]\w*)*/g;
+// After a bare name: what only a value can be followed by (an end, an operator), not a type.
+const CS_VALUE_NEXT = /^\s*(?:;|==|!=|&&|\|\||\?\?|<=|>=|[-+*/%^]|\s>\s|\s\?\s)/;
+function csImports(f, text) {
+  const w = src.get(f) === text && csInfo.has(f) ? csInfo.get(f) : csWalk(text);
+  const proj = csProjectOf(f), g = csGlobalsOf(proj), local = new Set(), external = new Set();
+  // A using inside a namespace is read from there first: `namespace Shop { using Billing; }` is Shop.Billing.
+  const resolved = (u) => csPrefixes(u.ns).map((p) => csJoin(p, u.target)).find((t) => csTypes.has(t) || csSpaces.has(t)) ?? u.target;
+  const mine = w.usings.map((u) => ({ ...u, full: resolved(u) }));
+  const usings = [...new Set([...mine.filter((u) => !u.alias && !u.static).map((u) => u.full), ...g.usings])];
+  // Where each using is in force, as C# looks names up: namespace by namespace from the inside out, a namespace's own
+  // types first, then the aliases and usings written inside that namespace's block, so `namespace Shop.Api { using
+  // Billing; }` finds Billing.Order before Shop.Order. File-level and global usings come last, after every namespace.
+  const levelOf = (p) => {
+    const own = mine.filter((u) => u.ns === p), top = p === "";
+    return {
+      p,
+      aliases: new Map([...(top ? g.aliases : []), ...own.filter((u) => u.alias).map((u) => [u.alias, { target: u.full, arity: u.arity }])]),
+      usings: [...new Set([...own.filter((u) => !u.alias && !u.static).map((u) => u.full), ...(top ? g.usings : [])])],
+      statics: [...new Set([...own.filter((u) => u.static && !u.alias).map((u) => u.full), ...(top ? g.statics : [])])],
+    };
+  };
+  const levels = [...new Set(w.spaces.flatMap(csPrefixes))].filter(Boolean).map(levelOf).concat(levelOf(""));
+  // The files of a type with that arity: the ones in this project when there are any (two projects can each declare
+  // App.Program). No type of that arity, no arrow: a local Result<T> isn't someone else's Result.
+  const add = (full, arity) => {
+    const list = (csTypes.get(full) || []).filter((x) => arity == null || x.arity === arity);
+    const ours = list.filter((x) => csProjectOf(x.file) === proj);
+    for (const x of ours.length ? ours : list) if (x.file !== f) local.add(x.file);
+  };
+  const lookup = (full, arity) => (csHas(full, arity) ? { type: full } : csSpaces.has(full) ? { ns: full } : null);
+  const memo = new Map();
+  // Where a bare name is looked for: the types this file declares (inner first), then its namespace and those above it.
+  const nested = w.types.map((t) => t.full).sort((a, b) => b.length - a.length);
+  const above = [...new Set([...nested, ...w.spaces.flatMap(csPrefixes)])];
+  const first = (name, arity) => { // what a bare name means here: a type, a namespace, or nothing of ours
+    const key = `${name}/${arity}`;
+    if (memo.has(key)) return memo.get(key);
+    let r = null;
+    for (const t of nested) if (!r && csHas(csJoin(t, name), arity)) r = { type: csJoin(t, name) };
+    for (const l of levels) {
+      if (r) break;
+      if (csHas(csJoin(l.p, name), arity)) { r = { type: csJoin(l.p, name) }; break; }
+      if (l.aliases.has(name)) { const a = l.aliases.get(name); r = lookup(a.target, a.arity); if (r?.type) r = { ...r, arity: a.arity }; if (r) break; }
+      for (const u of l.usings) if (!r && csHas(`${u}.${name}`, arity)) r = { type: `${u}.${name}` };
+      for (const s of l.statics) if (!r && csHas(`${s}.${name}`, arity)) r = { type: `${s}.${name}` };
+    }
+    for (const p of above) if (!r && csSpaces.has(csJoin(p, name))) r = { ns: csJoin(p, name) };
+    memo.set(key, r);
+    return r;
+  };
+  // The using lines themselves: a namespace the repo doesn't own is outside; a static or aliased type of ours is used.
+  for (const u of mine) {
+    const hit = lookup(u.full, null);
+    if (!hit || (hit.ns && !csOwns(hit.ns))) external.add(u.target);
+    if (hit?.type && (u.static || u.alias) && !u.global) add(hit.type, u.alias ? u.arity : null);
+  }
+  for (const ns of g.outside) external.add(ns);
+  const code = w.code, heads = csAttrHeads(code);
+  for (const m of code.matchAll(CS_CHAIN)) {
+    const parts = m[0].replace(/^global::/, "").replace(/[\s@]/g, "").split(".");
+    const attr = heads.has(m.index), end = m.index + m[0].length, after = code.slice(end, end + 200);
+    const gen = attr ? null : after.match(new RegExp(`^\\s*(${CS_GEN})`)), arity = gen ? csArity(gen[1]) : 0;
+    let cur = null, hit = null;
+    for (let k = 0; k < parts.length; k++) {
+      // a name before a dot has no type arguments (a < would have ended the chain); the last has those written after it
+      const last = k === parts.length - 1, a = last ? (attr ? null : arity) : 0, names = attr && last ? [parts[k] + "Attribute", parts[k]] : [parts[k]];
+      let next = null;
+      for (const name of names) if (!next) next = k === 0 ? (m[1] ? lookup(name, a) : first(name, a)) : lookup(`${cur.type || cur.ns}.${name}`, a);
+      if (!next || (cur?.type && !next.type)) break; // past a type, only its nested types
+      cur = next;
+      if (cur.type) hit = { full: cur.type, k, arity: cur.arity ?? a };
+    }
+    const tail = gen ? after.slice(gen[0].length) : after;
+    if (!hit) { // someone else's type, written out in full: new Stripe.ChargeService(), global::X.Y z
+      const lead = code.slice(Math.max(m.index - 40, 0), m.index), made = /\bnew\s*$/.test(lead);
+      if (parts.length > 1 && /^[A-Z]/.test(parts[0]) && !first(parts[0], null) && (made || !/^\s*\(/.test(tail))
+        && (m[1] || made || /\b(?:is|as)\s*$|\btypeof\s*\(\s*$|[<:]\s*$/.test(lead) || /^\s+@?[A-Za-z_]\w*\s*(?:[;=,){]|=>)/.test(tail))) external.add(parts.join("."));
+      continue;
+    }
+    let b = m.index - 1;
+    while (b >= 0 && /\s/.test(code[b])) b--;
+    let w0 = b; while (w0 >= 0 && /\w/.test(code[w0])) w0--;
+    const before = code.slice(Math.max(m.index - 120, 0), m.index), prevWord = w0 < b ? code.slice(w0 + 1, b + 1) : undefined;
+    if (prevWord && CS_TYPE_WORDS.has(prevWord)) continue; // the name being declared
+    if (hit.k === parts.length - 1 && !attr) {
+      if (/^\s*\(/.test(tail) && !/\b(?:new|operator)\s*$/.test(before)) continue; // a call, or a method's name
+      if (/^\s*:(?!:)/.test(tail) && /[[({,]\s*$/.test(before)) continue; // a named argument, a property pattern { Order: 1 }
+      if (/^\s*=(?![=>])/.test(tail)) continue; // Order = 1: assigned to, so a member or a variable
+      if (CS_VALUE_NEXT.test(tail) && !/\b(?:is|as)\s*$/.test(before) && !/:\s*$/.test(before)) continue; // return Order; Order > 0
+      if (/^\s*(?:=>|[{;,)])/.test(tail) && (/(?:(?<!=)>|[?\]])\s*$/.test(before) || (prevWord && !CS_NOT_TYPE.has(prevWord) && /\w\s+$/.test(before)))) continue; // int Order;
+    }
+    add(hit.full, hit.arity);
+  }
+  // Extension methods: `.AddShop(` where a namespace in view declares one taking that many arguments (and type
+  // arguments, when the call spells them out): `locks.Remove(key)` isn't `Remove<TC>(this Entity e)`.
+  const seen = [...new Set([...w.spaces.flatMap(csPrefixes), ...usings])].map((ns) => csExt.get(ns)).filter(Boolean);
+  if (seen.length) for (const m of code.matchAll(new RegExp(String.raw`\.\s*(\w+)\s*(${CS_GEN})?\s*\(`, "g"))) {
+    let n = -1;
+    for (const by of seen) for (const x of by.get(m[1]) || []) {
+      if (n < 0) n = csArgs(code, m.index + m[0].length - 1).length;
+      if (x.file !== f && n >= x.min && n <= x.max && (!m[2] || csArity(m[2]) === x.arity)) local.add(x.file);
+    }
+  }
+  return { local: [...local], external: [...external] };
+}
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports, rs: rsImports, php: phpImports, ex: exImports, cs: csImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -830,7 +1221,7 @@ for (const t of tables.values()) t.refs = [...new Set(t.refs.map((r) => (tables.
 const COMMENT = /^(?:\/\*\*?([\s\S]*?)\*\/|((?:\/\/[^\n]*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|((?:#[^\n]*\n?)+))/;
 const BANNER = /^(copyright|licen[cs]e|spdx)|copyright\s*(\(c\)|©|\d{4})|©|all rights reserved|confidential|proprietary|licensed under|spdx-license|permission is hereby granted|this file is part of/i;
 // Comments for tools, not people: lint and type-check switches, editor modelines, coverage hints.
-const DIRECTIVE = /^(eslint|deno-lint|deno-fmt|tslint|jshint|jslint|biome-ignore|prettier-ignore|istanbul|c8|@ts-|ts-(no)?check|global |noinspection|pylint|mypy|type:|noqa|flake8|pragma|fmt:|-\*-|vim?:|@flow|@jsx|@refresh|@vitest-environment|@jest-environment|phpcs:|phpstan-|psalm-)/; // lowercase, as tools write them: "Global …" is prose
+const DIRECTIVE = /^(eslint|deno-lint|deno-fmt|tslint|jshint|jslint|biome-ignore|prettier-ignore|istanbul|c8|@ts-|ts-(no)?check|global |noinspection|pylint|mypy|type:|noqa|flake8|pragma|fmt:|-\*-|vim?:|@flow|@jsx|@refresh|@vitest-environment|@jest-environment|phpcs:|phpstan-|psalm-|<auto-generated|ReSharper (?:disable|restore))/; // lowercase, as tools write them: "Global …" is prose
 const DOC_TAG = /^@(description|file|fileoverview|overview)\b:?\s*/i;
 let summaryIgnore = null;
 try { if (model.summaryIgnore) summaryIgnore = new RegExp(model.summaryIgnore, "i"); }
@@ -842,6 +1233,20 @@ const PHP_ATTR = new RegExp(String.raw`^(?:[ \t]*#${phpBrackets(4)})+`, "gm");
 // defined( 'ABSPATH' ) || exit;  or  if ( ! defined( 'ABSPATH' ) ) exit;  (or { exit; }), with the comment that explains it,
 // after it on the same line or on the line above.
 const PHP_GUARD = /(?:^[ \t]*(?:\/\/|#)[^\n]*\b(?:(?:accessed|called|loaded) directly|direct (?:file )?access)\b[^\n]*\n)?^[ \t]*(?:!?\s*\\?defined\s*\([^)]*\)\s*(?:\|\||&&|or\b|and\b)\s*(?:exit|die)\b[^;]*;|if\s*\(\s*!\s*\\?defined\s*\([^)]*\)\s*\)\s*(?:\{[^}]*\}|(?:exit|die|return)\b[^;]*;))(?:[ \t]*(?:(?:\/\/|#)[^\n]*|\/\*[^\n]*?\*\/))?/gim;
+// [Obsolete("x")], [Route("a/[controller]")]: attribute lines above a type, one level of brackets inside, strings allowed
+const CS_ATTR = /^[ \t]*\[(?:[^\[\]"]|"(?:\\.|[^"\\])*"|\[[^\[\]]*\])*\][ \t]*$/gm;
+// A run of /// lines becomes one // line: the text of <summary> (or all of it), crefs as their last name, tags dropped.
+// A /** */ block that holds XML doc tags is read the same way.
+const csDocs = (body) => body.replace(/(?:^[ \t]*\/\/\/[^\n]*(?:\n|$))+|^[ \t]*\/\*\*(?:(?!\*\/)[\s\S])*?<summary>[\s\S]*?\*\//gm, (run) => {
+  let t = run.startsWith("/**") || /^\s*\/\*\*/.test(run) ? run.replace(/^\s*\/\*\*|\*\/\s*$/g, "").replace(/^[ \t]*\* ?/gm, "") : run.replace(/^[ \t]*\/\/\/ ?/gm, "");
+  const s = t.match(/<summary>([\s\S]*?)<\/summary>/i);
+  if (s) t = s[1];
+  t = t.replace(/<(see|seealso)\b[^>]*?(?<!\/)>([\s\S]*?)<\/\1>/g, "$2") // <see cref="Foo">the foo client</see>: its text
+    .replace(/<(?:see|seealso)\s+href="([^"]*)"\s*\/>/g, "$1")
+    .replace(/<(?:see|seealso|paramref|typeparamref)\s+(?:cref|langword|name)="(?:\w:)?([^"]*)"\s*\/>/g, (m, x) => x.replace(/\{.*\}|\(.*\)/g, "").split(".").pop())
+    .replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  return t ? `// ${t}\n` : "";
+});
 function summaryOf(f, text) {
   let body = text.replace(/^\s*(["']use (client|server)["'];?\s*)/, "");
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
@@ -850,6 +1255,9 @@ function summaryOf(f, text) {
   // PHP: the description sits on the class, below the open tag, declare(), namespace and use lines, attributes and the
   // "direct access" guard WordPress files start with.
   else if (langOf(f) === "php") body = body.replace(/^#![^\n]*\n/, "").replace(/^\s*<\?php\b/i, "").replace(PHP_ATTR, "").replace(PHP_GUARD, "").replace(/^\s*declare\s*\([^)]*\)\s*;|^\s*(namespace|use)\s[^;{]*(\{[^}]*\})?\s*;/gm, "");
+  // C#: the <summary> of the first type, below usings, the namespace line, #nullable and attributes
+  else if (langOf(f) === "cs") body = csDocs(body.replace(/^\uFEFF/, "").replace(/^\s*\/\/\s*<copyright\b[\s\S]*?<\/copyright>[^\n]*\n?/, "").replace(/^[ \t]*#[^\n]*$/gm, "").replace(/^[ \t]*(?:global\s+)?using\s[^;\n]*;[ \t]*$/gm, "")
+    .replace(/^[ \t]*namespace\s[^;{\n]*;?[ \t]*$/gm, "").replace(/^\s*\{[ \t]*$/m, "").replace(CS_ATTR, ""));
   else if (langOf(f) === "ex") { // the @moduledoc, else the comments above or just inside the first defmodule
     const d = text.match(/@moduledoc\s+~?[sS]?("""[\s\S]*?"""|"(?:\\.|[^"\\])*")/);
     body = d ? (d[1].startsWith('"""') ? d[1] : `"""${d[1].slice(1, -1)}"""`) : f.endsWith(".heex") ? "" : body.replace(/^\s*defmodule[^\n]*\n/, "");
@@ -948,6 +1356,8 @@ for (const f of files) {
   }
   if (langOf(f) === "js" || langOf(f) === "py" || langOf(f) === "ex") // raw SQL in strings: SELECT … FROM t, INSERT INTO t, UPDATE t, JOIN t
     for (const m of text.matchAll(/\b(?:FROM|INTO|UPDATE|JOIN|TABLE)\s+["`]?(\w+)/g)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "SQL");
+  if (langOf(f) === "cs") // raw SQL in C# strings (Dapper, Npgsql): only the strings, so a comment that shows a query doesn't count
+    for (const s of (csInfo.get(f) || csWalk(text)).strings) for (const m of s.matchAll(/\b(?:FROM|INTO|UPDATE|JOIN|TABLE)\s+(?:[\["`]?\w+[\]"`]?\.)?[\["`]?(\w+)/g)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "SQL");
   if (langOf(f) === "rs") { // SeaORM entities, and table names after a SQL keyword inside string literals (sqlx and friends)
     for (const m of text.matchAll(/\btable_name\s*=\s*"(\w+)"/g)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "maps");
     for (const s of rsStrip(text).matchAll(/"(?:\\.|[^"\\])*"/g)) for (const m of s[0].matchAll(/\b(?:from|join|into|update)\s+(?:\w+\.)?(\w+)/gi)) if (tables.has(m[1])) addEdge(fid(f), tid(m[1]), "SQL");
@@ -1182,6 +1592,7 @@ const DECL = {
   cpp: /^\s*(#\s*define\s+\w+|(template\s*<.*>\s*)?(class|struct|union|namespace|enum(\s+class)?|using)\s+\w+|[\w~][\w:*&<>, ]*\([^)]*\)\s*(const\s*)?[{;:])/,
   go: /^(func|type|var|const)\b/,
   php: /^\s*((abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+\w+|^\s*((public|protected|private|static|abstract|final)\s+)*function\s+&?\w+|^\s*namespace\s+[\w\\]+/,
+  cs: /^\s*(((public|private|protected|internal|static|sealed|abstract|partial|readonly|file|ref|unsafe)\s+)*(class|interface|struct|record|enum|delegate|namespace)\s+\w|((public|private|protected|internal|static|sealed|abstract|override|virtual|async|new|extern|unsafe|partial)\s+)+[\w<>\[\],.?() ]+\s+\w+\s*(<[^>]*>)?\s*\()/,
   ex: /^\s*(defmodule|defprotocol|defimpl|defp?|defmacrop?|defguardp?|defdelegate|defstruct|defexception|schema|embedded_schema|attr|slot|use|@callback)\b/,
 };
 function outline(f, text) {

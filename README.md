@@ -114,7 +114,7 @@ path to the page.
 /plugin install atlas@atlas
 ```
 
-Then run `/atlas` in any repo (JS/TS, Java/Kotlin/Groovy, Python, C/C++, Go, Rust, PHP, Elixir, Salesforce Apex
+Then run `/atlas` in any repo (JS/TS, Java/Kotlin/Groovy, Python, C/C++, Go, Rust, PHP, Elixir, C#, Salesforce Apex
 and LWC), and `/flow` to follow one path through it. Run `/atlas` again later to refresh the map and history.
 
 Installing the plugin also turns on the Claude row. Start a new session afterwards, because hooks load when a
@@ -217,6 +217,7 @@ Arrows come from the code itself, not from guesses. For each language:
 | Rust | `use` paths, `crate::` / `super::` / `self::`, per Cargo package and across workspace crates | SeaORM tables; SQL in strings |
 | PHP | `use` lines, names in the same namespace, fully qualified names, `require` / `include` paths | class docblocks and WordPress plugin headers as summaries |
 | Elixir | `alias` / `import` / `use` / `require`, `%Struct{}` and `Mod.fun()` calls, matched to each `defmodule`; remote components in HEEx; colocated and `embed_templates` templates | Ecto schemas and migrations; `@moduledoc` summaries |
+| C# | type names, matched to each declaration by namespace: the file's own namespace and the ones above it, `using` / `using static` / aliases, global usings (in code, `<Using>` in the `.csproj` and `Directory.Build.props`), qualified names; `[Audit]` → `AuditAttribute`; extension method calls | raw SQL in strings; `/// <summary>` summaries |
 | Salesforce | Apex classes per package directory; LWC `c/…` and `@salesforce/apex/…` imports | |
 
 Outside services (Stripe, an AI API, a WordPress core class) are matched by the packages, hosts or text you list in
