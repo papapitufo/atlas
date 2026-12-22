@@ -10,6 +10,11 @@ update, so raise it with every release (see "Releasing" in the README).
   remote components count, and templates expand names through the aliases of the module that renders them. Ecto
   schemas and migrations become tables (multi-line `create table(...)`, `timestamps()` options, several schemas on
   one table), and summaries come from `@moduledoc`. (#45, by abhisharma2)
+- **C#.** Arrows from type names, matched to each declaration by namespace and generic arity: the file's own
+  namespace and the ones around it, `using` lines in the order C# reads them (a using inside a namespace block comes
+  before the namespaces around it), `using static`, aliases, global usings (in code, `<Using>` in the `.csproj` and
+  `Directory.Build.props`), qualified names, `[Audit]` → `AuditAttribute`, and extension method calls. Raw SQL in
+  C# strings links to tables, and summaries come from `/// <summary>`. (#52, by abhisharma2)
 
 ## 0.7.0 - 2026-12-19
 

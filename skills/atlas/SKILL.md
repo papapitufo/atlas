@@ -11,7 +11,7 @@ box in place, arrows attach to the deepest open box, and arrows leaving an open 
 its border. Hovering shows one line. Your job is the **meaning**. The builder works out the **facts**.
 
 Files in this skill's folder (the base directory shown when this skill loads):
-- `build.mjs`: scans the repo (JS/TS, Java/Kotlin/Groovy, Python, C/C++, Go, Rust, PHP, Elixir, and Apex classes/triggers and Lightning Web
+- `build.mjs`: scans the repo (JS/TS, Java/Kotlin/Groovy, Python, C/C++, Go, Rust, PHP, Elixir, C#, and Apex classes/triggers and Lightning Web
   Components for Salesforce DX), places every file in your groups, derives arrows
   from real imports, detects outside services, and writes `atlas.html` + `index.json` beside the model.
 - `viewer.html`: the page. **Don't restyle or edit it** for a single repo.
@@ -192,6 +192,24 @@ so mark the `MyAppWeb` module `"quiet": true`. Outside packages are named by the
 order: create, alter, add, remove, rename, drop; `def down` skipped) are the tables, and code that names a schema
 module links to its table. A file summary comes from its `@moduledoc`. Good `exclude` entries: `"test/**"`,
 `"config/**"`.
+
+**C#:** a type is found by its declaration (class, struct, interface, record, enum, delegate), by namespace, not by
+path, and `Result` and `Result<T>` are told apart. A file links to a type it names in its own namespace or one above it,
+through `using` (read from the namespace it sits in), `using static` and aliases, through global usings (`global using`
+in the project's code, `<Using>` in its `.csproj` and in the nearest `Directory.Build.props`; a file's project is the
+nearest folder with a `.csproj`), and by qualified name. `[Audit]` finds `AuditAttribute`. A partial type links every
+file it is written in; a `file class` links none. An extension method call (`services.AddShop()`) links to the file
+that declares it, when the caller imports its namespace and the argument count fits. Comments, docs, strings and all but
+the first branch of an `#if` make no arrow; the code in an interpolated string does. A member, a variable or a property
+named like a type (`Status Status`) is told from the type where the code shows which it is. A namespace is the repo's
+when it is under a project's name or `<RootNamespace>`; any other `using`, and a fully qualified name the repo doesn't
+declare (`new Stripe.ChargeService()`), is outside, named as written: `"packages": ["Amazon.*", "StackExchange.Redis*"]`.
+With `"tables": true`, raw SQL in strings (`FROM entities`, `[dbo].[users]`) links to tables from `.sql` migrations. A
+file summary comes from the first `/// <summary>` (or `/** <summary> */`). A `bin/` or `obj/` folder beside a `.csproj`
+is skipped. Not read: razor/cshtml, source generators, EF Core mappings (`[Table]`, `ToTable`), lowercase SQL, C# 14
+`extension` blocks, attributes on lambdas, methods called bare through a `global using static`, and nested types
+reached through a base class. With no `.csproj` at all, a namespace that holds one of the repo's types counts as the
+repo's. Good `exclude` entries: `"**/*.Designer.cs"`, `"**/*.g.cs"`.
 
 **Salesforce DX:** each package directory in `sfdx-project.json` (`force-app`, `2gp-packages/<name>`, …) is one
 Apex namespace. A class links to the classes in its own namespace whose names it uses. LWC `c/…` and
