@@ -337,7 +337,7 @@ Thank you to everyone whose pull request made it in:
 - [@LoyVanBeek](https://github.com/LoyVanBeek): [#32](https://github.com/papapitufo/atlas/pull/32) Port the OpenCode plugin to the V2 plugin API
 - [@stevenw1](https://github.com/stevenw1): [#36](https://github.com/papapitufo/atlas/pull/36) Record turns in repos that ignore the whole .atlas folder
 - [@epeicher](https://github.com/epeicher): [#43](https://github.com/papapitufo/atlas/pull/43) Read path aliases from jsconfig.json · [#44](https://github.com/papapitufo/atlas/pull/44) Read PHP: arrows, summaries and outlines
-- [@abhisharma2](https://github.com/abhisharma2): [#45](https://github.com/papapitufo/atlas/pull/45) Elixir: module arrows, HEEx, Ecto tables, @moduledoc summaries
+- [@abhisharma2](https://github.com/abhisharma2): [#45](https://github.com/papapitufo/atlas/pull/45) Elixir: module arrows, HEEx, Ecto tables, @moduledoc summaries · [#52](https://github.com/papapitufo/atlas/pull/52) C#: type arrows by namespace, global usings, SQL in strings, &lt;summary&gt; summaries
 <!-- contributors:end -->
 
 Every merged pull request gets its author a place here, kept up to date by a workflow after each merge. Changes also
