@@ -15,6 +15,9 @@ update, so raise it with every release (see "Releasing" in the README).
   before the namespaces around it), `using static`, aliases, global usings (in code, `<Using>` in the `.csproj` and
   `Directory.Build.props`), qualified names, `[Audit]` → `AuditAttribute`, and extension method calls. Raw SQL in
   C# strings links to tables, and summaries come from `/// <summary>`. (#52, by abhisharma2)
+- **Fix:** a Python, Java or Kotlin import with something after it on the line (`import app.a  # noqa`,
+  `import a.B; // why`, `import app.c; app.c.go()`, Kotlin's `import a.B as C`) makes its arrow again; it was
+  dropped without a warning. (#54, #55, by rafiferdos)
 
 ## 0.7.0 - 2026-12-19
 
