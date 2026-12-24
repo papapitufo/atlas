@@ -18,7 +18,7 @@ Hover for one line about any box. Drag boxes wherever you like; Atlas remembers 
 **See the database.** The datastore holds the real tables: columns, primary and foreign keys, and arrows from
 the code that uses each table. Reads Drizzle, JPA `@Entity`, SQL `CREATE TABLE`, Prisma, and Ecto schemas and
 migrations, and `CREATE TABLE` in JS and Python strings (apps that create their tables from code). Raw SQL in JS,
-Python and Rust strings (`FROM loans`) links that file to the table. Rust code also links to its tables through
+Python, Rust, Elixir and C# strings (`FROM loans`) links that file to the table. Rust code also links to its tables through
 SeaORM `table_name`.
 
 ![Database box with tables and foreign keys](docs/tables.png)

@@ -5,6 +5,8 @@ update, so raise it with every release (see "Releasing" in the README).
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-23
+
 - **Elixir.** Arrows from `alias`, `import`, `use`, `require`, `%Struct{}` and `Mod.fun()`, matched to each
   `defmodule` (nested modules included), with names in strings, docs, comments and `quote` blocks skipped. HEEx
   remote components count, and templates expand names through the aliases of the module that renders them. Ecto
