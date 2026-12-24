@@ -210,7 +210,8 @@ function jvmImports(f, text) {
   const local = new Set(), external = [];
   const pkg = jvmPkgOf(f, text);
   const scan = new Set([pkg]);
-  for (const m of text.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+?)(\.\*)?\s*;?\s*$/gm)) {
+  // "as Name" is Kotlin's and Groovy's alias; a comment may follow on the same line
+  for (const m of text.matchAll(/^\s*import\s+(?:static\s+)?([\w.]+?)(\.\*)?(?:\s+as\s+\w+)?\s*;?\s*(?:\/[/*].*)?$/gm)) {
     if (m[2]) { if (byPkg.has(m[1])) scan.add(m[1]); else external.push(m[1]); continue; }
     let parts = m[1].split("."), hit = null;
     while (parts.length && !(hit = jvm.get(parts.join(".")))) parts = parts.slice(0, -1);
@@ -242,7 +243,7 @@ function pyImports(f, text) {
     for (const name of (m[3] ?? m[4]).replace(/#.*/g, "").split(",").map((x) => x.trim().split(/\s+/)[0]).filter((x) => x && x !== "*")) { const hit = pyMods.get(base ? `${base}.${name}` : name); if (hit) { local.add(hit); any = true; } }
     if (!any) { const hit = find(base); if (hit) local.add(hit); else if (!m[1]) external.push(m[2].split(".")[0]); }
   }
-  for (const m of text.matchAll(/^\s*import\s+([\w., ]+)$/gm)) for (const mod of m[1].split(",").map((x) => x.trim().split(/\s+/)[0])) {
+  for (const m of text.matchAll(/^\s*import\s+([\w., ]+)(?:[#;].*)?$/gm)) for (const mod of m[1].split(",").map((x) => x.trim().split(/\s+/)[0])) {
     const hit = find(mod); if (hit) local.add(hit); else external.push(mod.split(".")[0]);
   }
   return { local: [...local].filter((x) => x !== f), external };
