@@ -68,3 +68,13 @@ test("a Cargo.toml in an ignored folder doesn't make an outside crate part of th
     "target/src/stripe/Cargo.toml": '[package]\nname = "stripe"\n',
   }, ["stripe"]), ["src/main.rs -> ext", "src/main.rs -> src/cart.rs"]);
 });
+
+test("a go.mod in an ignored folder doesn't make an outside module part of the repo", (t) => {
+  assert.deepEqual(arrowsIn(t, {
+    ".gitignore": "cache/\n",
+    "go.mod": "module shop.dev/api\n",
+    "main.go": 'package main\n\nimport (\n\t"github.com/acme/mail"\n\t"shop.dev/api/orders"\n)\n\nfunc main() { mail.Send(orders.All()) }\n',
+    "orders/orders.go": "package orders\n\nfunc All() []string { return nil }\n",
+    "cache/mail/go.mod": "module github.com/acme/mail\n",
+  }, ["github.com/acme/mail"]), ["main.go -> ext", "main.go -> orders/orders.go"]);
+});
