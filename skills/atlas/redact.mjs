@@ -7,13 +7,16 @@ const SECRET_RES = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@\/"'`]+:[^\s@\/"'`]+@/gi,
 ];
-const SECRET_KV = /((?<![a-z])(?:api[_-]?key|secret|token|passw(?:or)?d|private[_-]?key|client[_-]?secret|auth)[\w-]*["'`]?\s*[:=]\s*)(["'`])([^"'`\s]{8,})\2/gi;
+const SECRET_KV = /((?<![a-z])(?:api[_-]?key|secret|token|passw(?:or)?d|private[_-]?key|client[_-]?secret|auth)[\w-]*["'`]?\s*[:=]\s*)(?:"((?:\\.|[^"\\\n]){8,})"|'((?:\\.|[^'\\\n]){8,})'|`((?:\\.|[^`\\\n]){8,})`)/gi;
 
 // redact(text) -> text with secrets replaced; redact.count is how many were masked so far.
 export function makeRedactor() {
   const redact = (t) => {
     for (const re of SECRET_RES) t = t.replace(re, () => (redact.count++, "[secret removed]"));
-    return t.replace(SECRET_KV, (m, k, q, v) => (/^(process\.env|import\.meta|\$\{)/.test(v) ? m : (redact.count++, `${k}${q}[secret removed]${q}`)));
+    return t.replace(SECRET_KV, (m, k, ...vs) => {
+      const v = vs.find((x) => x !== undefined), q = m[k.length];
+      return /^(process\.env|import\.meta|\$\{)/.test(v) ? m : (redact.count++, `${k}${q}[secret removed]${q}`);
+    });
   };
   redact.count = 0;
   return redact;
